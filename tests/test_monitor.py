@@ -40,3 +40,43 @@ def test_alert_dedup_and_discard(tmp_path,monkeypatch):
     db.execute("UPDATE alerts SET status='false_positive'")
     monitor.alert(*args)
     assert db.execute('SELECT count(*) FROM alerts').fetchone()[0]==1
+
+def test_r001_followup_preserves_wait(tmp_path, monkeypatch):
+    db = fixture(tmp_path, monkeypatch)
+    clock = datetime.fromisoformat('2026-01-05T13:00:00+00:00')
+    monkeypatch.setattr(monitor, 'now', lambda: clock)
+    async def offline(messages):
+        return None
+    monkeypatch.setattr(monitor, 'classify', offline)
+    cfg = database.settings(db)
+    cfg['message_limit'] = '1'
+    def send(ident, minute, outgoing=False):
+        event = payload('Orçamento?', ident, outgoing)
+        event['data']['messageTimestamp'] = int(clock.timestamp()) - 3600 + minute*60
+        assert ingest(db, event)
+    def check():
+        conv = db.execute('SELECT * FROM conversations').fetchone()
+        asyncio.run(monitor.analyze_conversation(db, conv, cfg))
+        return db.execute("SELECT count(*) FROM alerts WHERE rule_code='R001' AND status='open'").fetchone()[0]
+    send('pedido', 0)
+    send('cobranca', 50)
+    assert check() == 1
+    send('resposta', 55, True)
+    assert check() == 0
+    send('novo', 59)
+    assert check() == 0
+
+
+def test_r006_webhook_and_poll_share_transition(tmp_path, monkeypatch):
+    db = fixture(tmp_path, monkeypatch)
+    def event(name):
+        assert ingest(db, {'instance':'sentinela-test','event':name})
+    event('Connected')
+    event('Disconnected')
+    monitor.record_connection(db, 1, 'disconnected')
+    event('Disconnected')
+    assert [r[0] for r in db.execute('SELECT status FROM alerts')] == ['open']
+    event('Connected')
+    assert db.execute('SELECT status FROM alerts').fetchone()[0] == 'resolved'
+    monitor.record_connection(db, 1, 'disconnected')
+    assert db.execute('SELECT count(*) FROM alerts').fetchone()[0] == 2

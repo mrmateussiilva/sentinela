@@ -19,8 +19,11 @@ def ingest(db, payload, *, on_message=None):
     data = payload.get('data') or {}
     if event in ('CONNECTED','DISCONNECTED','LOGGED_OUT','LOGGEDOUT','CONNECTION_UPDATE'):
         state = 'connected' if event == 'CONNECTED' else 'disconnected'
-        if event == 'CONNECTION_UPDATE': state = 'connected' if data.get('state') in ('open','connected') else 'disconnected'
-        db.execute('UPDATE instances SET connection_status=?,updated_at=? WHERE id=?',(state,now(),inst['id']))
+        if event == 'CONNECTION_UPDATE':
+            value = data.get('state') if isinstance(data, dict) else None
+            if value not in ('open','connected','close','closed','disconnected'): return False
+            state = 'connected' if value in ('open','connected') else 'disconnected'
+        monitor.record_connection(db, inst['id'], state)
         return True
     if event not in ('MESSAGE','SENDMESSAGE','SEND_MESSAGE','MESSAGES_UPSERT'): return False
     if not isinstance(data, dict): return False

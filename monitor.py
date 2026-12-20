@@ -42,6 +42,35 @@ def resolve_rule(db, conv_id, code):
 def terminal(text):
     return bool(re.fullmatch(r'\s*(?:obrigad[oa]|valeu|gratidão|tchau|até logo|até mais|ok|okay|certo|beleza|combinado|perfeito|entendi|sim|não|👍|🙏)[!.\s]*',text.lower()))
 
+def first_unanswered(db, conv_id):
+    first = None
+    for message in db.execute(
+        'SELECT direction,message_type,content,timestamp,external_message_id FROM messages '
+        'WHERE conversation_id=? ORDER BY timestamp DESC,id DESC', (conv_id,)
+    ):
+        if message['direction'] == 'outbound' or terminal(message['content'] or ''):
+            break
+        first = message
+    return first
+
+
+def record_connection(db, instance_id, state, phone=None):
+    instance = db.execute('SELECT * FROM instances WHERE id=?', (instance_id,)).fetchone()
+    if not instance:
+        return
+    stamp = now().isoformat()
+    db.execute('UPDATE instances SET connection_status=?,phone_number=COALESCE(?,phone_number),updated_at=? WHERE id=?',
+               (state, phone, stamp, instance_id))
+    if state == 'connected':
+        db.execute("UPDATE alerts SET status='resolved',updated_at=?,resolved_at=? WHERE instance_id=? "
+                   "AND rule_code='R006' AND status IN ('open','following')", (stamp, stamp, instance_id))
+    elif (state == 'disconnected' and instance['connection_status'] == 'connected'
+          and instance['monitoring_enabled'] and settings(db)['rule_R006'] == '1'):
+        alert(db, instance_id, None, 'R006', 'critical', 'disconnected',
+              'Instância WhatsApp desconectada.', 'Verificar e reconectar a instância.',
+              'Conexão anteriormente ativa; status atual desconectado.', stamp)
+
+
 async def analyze_conversation(db, conv, cfg):
     rows = db.execute('SELECT * FROM messages WHERE conversation_id=? ORDER BY timestamp DESC,id DESC LIMIT ?',(conv['id'],int(cfg['message_limit']))).fetchall()
     if not rows: return
@@ -49,7 +78,8 @@ async def analyze_conversation(db, conv, cfg):
     changed = not conv['last_analysis_at'] or conv['updated_at'] > conv['last_analysis_at']
     content = latest['content'] or ''
     waiting = latest['direction']=='inbound' and (latest['message_type']!='text' or not terminal(content))
-    if cfg['rule_R001']=='1' and waiting and business_minutes(datetime.fromisoformat(latest['timestamp']),now(),cfg) >= int(cfg['response_timeout_minutes']):
+    first = first_unanswered(db, conv['id']) if waiting and cfg['rule_R001']=='1' else None
+    if first and business_minutes(datetime.fromisoformat(first['timestamp']),now(),cfg) >= int(cfg['response_timeout_minutes']):
         alert(db,conv['instance_id'],conv['id'],'R001','medium','awaiting_response','Cliente aguardando resposta no horário comercial.','Retornar ao cliente.',content or '[Mídia recebida]',latest['external_message_id'])
     elif not waiting: resolve_rule(db,conv['id'],'R001')
     if cfg['rule_R002']=='1' and waiting and re.search(r'\b(paguei|pagamento (?:feito|realizado|efetuado)|(?:fiz|enviei|realizei) (?:o )?(?:pix|pagamento|transferência)|comprovante)\b',content,re.I):
@@ -102,11 +132,10 @@ async def run_monitor():
                     pass
             state='connected' if result.get('connected') and result.get('loggedIn') else 'disconnected'
             with connect() as db:
-                db.execute('UPDATE instances SET connection_status=?,phone_number=COALESCE(?,phone_number),updated_at=? WHERE id=?',(state,(result.get('myJid') or '').split('@')[0] or None,now().isoformat(),inst['id']))
-                if cfg['rule_R006']=='1' and state=='disconnected' and inst['connection_status']=='connected':
-                    alert(db,inst['id'],None,'R006','critical','disconnected','Instância WhatsApp desconectada.','Verificar e reconectar a instância.','Conexão anteriormente ativa; status atual desconectado.',str(inst['updated_at']))
-                elif state=='connected':
-                    t=now().isoformat(); db.execute("UPDATE alerts SET status='resolved',updated_at=?,resolved_at=? WHERE instance_id=? AND rule_code='R006' AND status IN ('open','following')",(t,t,inst['id']))
+                # A webhook received during the HTTP request has fresher state.
+                current = db.execute('SELECT updated_at FROM instances WHERE id=?', (inst['id'],)).fetchone()
+                if current and current['updated_at'] == inst['updated_at']:
+                    record_connection(db, inst['id'], state, (result.get('myJid') or '').split('@')[0] or None)
         except evolution.EvolutionError: log.warning('{"event":"gateway_unavailable"}')
     with connect() as db:
         conversations=db.execute('SELECT c.* FROM conversations c JOIN instances i ON i.id=c.instance_id WHERE i.monitoring_enabled=1').fetchall()

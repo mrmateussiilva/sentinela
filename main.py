@@ -134,7 +134,7 @@ async def connection_qr(request:Request,ident:int):
             state = await evolution.status(row['token'])
             if state.get('connected') and state.get('loggedIn'):
                 with connect() as db:
-                    db.execute("UPDATE instances SET connection_status='connected',updated_at=? WHERE id=?", (timestamp(),ident))
+                    monitor.record_connection(db, ident, 'connected')
                 return templates.TemplateResponse(request,'qr.html',{'instance':row,'qr':None,'error':'Esta instância já está conectada ao WhatsApp.'})
         except evolution.EvolutionError:
             pass
