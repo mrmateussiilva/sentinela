@@ -1,0 +1,30 @@
+"""Evolution Go integration, based on its published instance API documentation."""
+import secrets
+from urllib.parse import quote
+import httpx
+import config
+
+class EvolutionError(Exception): pass
+
+async def request(method, path, token=None, body=None):
+    if not config.EVOLUTION_BASE_URL or not (token or config.EVOLUTION_API_KEY):
+        raise EvolutionError('Evolution Go não configurado')
+    try:
+        async with httpx.AsyncClient(timeout=12, follow_redirects=False) as client:
+            r = await client.request(method, config.EVOLUTION_BASE_URL + path, headers={'apikey': token or config.EVOLUTION_API_KEY}, json=body)
+            r.raise_for_status()
+            return r.json().get('data', {})
+    except (httpx.HTTPError, ValueError, AttributeError) as exc:
+        raise EvolutionError('Evolution Go indisponível ou rejeitou a operação') from exc
+
+async def list_instances(): return await request('GET','/instance/all')
+async def create(name, token):
+    return await request('POST','/instance/create',body={'name':name,'token':token})
+async def connect(token):
+    if not config.WEBHOOK_BASE_URL or not config.WEBHOOK_SECRET: raise EvolutionError('Webhook não configurado')
+    url = config.WEBHOOK_BASE_URL + '/webhook/' + quote(config.WEBHOOK_SECRET, safe='')
+    return await request('POST','/instance/connect',token,{'webhookUrl':url,'subscribe':['MESSAGE','SEND_MESSAGE','CONNECTION']})
+async def qr(token): return await request('GET','/instance/qr',token)
+async def status(token): return await request('GET','/instance/status',token)
+async def reconnect(token): return await request('POST','/instance/reconnect',token,{})
+async def delete(gateway_id): return await request('DELETE','/instance/delete/'+quote(gateway_id,safe=''))

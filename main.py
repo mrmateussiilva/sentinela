@@ -1,0 +1,175 @@
+import asyncio
+import logging
+import os
+import secrets
+import uuid
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from urllib.parse import urlencode
+from fastapi import FastAPI, Request, Form, HTTPException
+from fastapi.responses import RedirectResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from starlette.middleware.sessions import SessionMiddleware
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from pwdlib import PasswordHash
+import config, evolution, monitor
+from database import connect, init_db, settings
+from webhook import router
+
+logging.basicConfig(level=logging.INFO, format='%(message)s')
+scheduler=AsyncIOScheduler(timezone=config.TIMEZONE)
+password_hash=PasswordHash.recommended()
+admin_hash=None
+
+def redirect(path): return RedirectResponse(path,status_code=303)
+def timestamp(): return datetime.now(timezone.utc).isoformat()
+
+def schedule():
+    with connect() as db: minutes=int(settings(db)['monitor_interval_minutes'])
+    scheduler.add_job(monitor.run_monitor,'interval',minutes=minutes,id='monitor',replace_existing=True,max_instances=1,coalesce=True)
+
+@asynccontextmanager
+async def lifespan(app):
+    global admin_hash
+    if not config.ADMIN_PASSWORD or len(config.SECRET_KEY)<32 or len(config.WEBHOOK_SECRET)<24:
+        raise RuntimeError('Configure ADMIN_PASSWORD, SECRET_KEY (mínimo 32 caracteres) e WEBHOOK_SECRET (mínimo 24 caracteres).')
+    admin_hash=password_hash.hash(config.ADMIN_PASSWORD)
+    init_db(); schedule(); scheduler.start()
+    yield
+    scheduler.shutdown(wait=False)
+
+app=FastAPI(lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
+app.add_middleware(SessionMiddleware,secret_key=config.SECRET_KEY or 'not-configured',https_only=config.env('APP_ENV','production')=='production',same_site='strict',max_age=28800)
+app.mount('/static',StaticFiles(directory='static'),name='static')
+app.include_router(router)
+templates=Jinja2Templates(directory='templates')
+
+@app.middleware('http')
+async def protect(request, call_next):
+    path=request.url.path
+    if path.startswith('/webhook/') or path.startswith('/static/') or path in ('/health','/login'):
+        return await call_next(request)
+    if not request.session.get('authenticated'): return redirect('/login')
+    if request.method not in ('GET','HEAD','OPTIONS'):
+        origin=request.headers.get('origin')
+        if not origin or origin.rstrip('/') != str(request.base_url).rstrip('/'):
+            # Proxy deployments must set forwarded headers correctly.
+            raise HTTPException(403,'Origem inválida')
+    return await call_next(request)
+
+@app.get('/health')
+def health():
+    with connect() as db: db.execute('SELECT 1').fetchone()
+    return {'status':'ok'}
+
+@app.get('/login',response_class=HTMLResponse)
+def login_page(request:Request): return templates.TemplateResponse(request,'login.html',{'error':False})
+@app.post('/login',response_class=HTMLResponse)
+def login(request:Request,username:str=Form(),password:str=Form()):
+    if secrets.compare_digest(username,config.ADMIN_USERNAME) and admin_hash and password_hash.verify(password,admin_hash):
+        request.session.clear(); request.session['authenticated']=True; return redirect('/')
+    return templates.TemplateResponse(request,'login.html',{'error':True},status_code=401)
+@app.post('/logout')
+def logout(request:Request): request.session.clear(); return redirect('/login')
+
+def dashboard_data(request):
+    with connect() as db:
+        cfg=settings(db)
+        instances=db.execute('SELECT * FROM instances ORDER BY seller_name').fetchall()
+        counts=dict(db.execute("SELECT (SELECT count(*) FROM instances WHERE connection_status='connected') connected,(SELECT count(*) FROM instances WHERE connection_status!='connected') disconnected,(SELECT count(*) FROM conversations) conversations,(SELECT count(*) FROM alerts WHERE status IN ('open','following')) open,(SELECT count(*) FROM alerts WHERE status IN ('open','following') AND severity='critical') critical,(SELECT count(*) FROM alerts WHERE status='resolved') resolved").fetchone())
+        args=[]; clauses=[]
+        for field,column in [('seller','i.id'),('severity','a.severity'),('status','a.status')]:
+            value=request.query_params.get(field,'')
+            if value: clauses.append(column+'=?'); args.append(value)
+        where=' WHERE '+ ' AND '.join(clauses) if clauses else ''
+        alerts=db.execute("SELECT a.*,i.seller_name,c.contact_name,c.contact_phone FROM alerts a JOIN instances i ON i.id=a.instance_id LEFT JOIN conversations c ON c.id=a.conversation_id"+where+" ORDER BY CASE a.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 ELSE 2 END,a.created_at ASC LIMIT 200",args).fetchall()
+        grouped=db.execute("SELECT i.seller_name,count(a.id) total FROM instances i LEFT JOIN alerts a ON a.instance_id=i.id AND a.status IN ('open','following') GROUP BY i.id ORDER BY total DESC").fetchall()
+    return {'request':request,'cfg':cfg,'instances':instances,'counts':counts,'alerts':alerts,'grouped':grouped}
+@app.get('/',response_class=HTMLResponse)
+def dashboard(request:Request): return templates.TemplateResponse(request,'dashboard.html',dashboard_data(request))
+@app.get('/dashboard/partial',response_class=HTMLResponse)
+def dashboard_partial(request:Request): return templates.TemplateResponse(request,'partials/dashboard_content.html',dashboard_data(request))
+@app.get('/alerts/{alert_id}',response_class=HTMLResponse)
+def alert_detail(request:Request,alert_id:int):
+    with connect() as db:
+        row=db.execute('SELECT a.*,i.seller_name,c.contact_name,c.contact_phone FROM alerts a JOIN instances i ON i.id=a.instance_id LEFT JOIN conversations c ON c.id=a.conversation_id WHERE a.id=?',(alert_id,)).fetchone()
+        if not row: raise HTTPException(404)
+        messages=db.execute('SELECT * FROM messages WHERE conversation_id=? ORDER BY timestamp DESC LIMIT 30',(row['conversation_id'],)).fetchall()
+    return templates.TemplateResponse(request,'alert.html',{'alert':row,'messages':reversed(messages)})
+@app.post('/alerts/{alert_id}/{status}')
+def set_alert(alert_id:int,status:str):
+    if status not in ('resolved','false_positive','following'): raise HTTPException(400)
+    with connect() as db:
+        db.execute('UPDATE alerts SET status=?,updated_at=?,resolved_at=? WHERE id=?',(status,timestamp(),timestamp() if status!='following' else None,alert_id))
+    return redirect('/')
+
+@app.get('/connections',response_class=HTMLResponse)
+def connections(request:Request):
+    with connect() as db: instances=db.execute('SELECT * FROM instances ORDER BY created_at DESC').fetchall()
+    return templates.TemplateResponse(request,'connections.html',{'instances':instances,'error':request.query_params.get('error'),'qr':None})
+@app.post('/connections')
+async def create_connection(seller_name:str=Form()):
+    seller_name=seller_name.strip()
+    if not seller_name or len(seller_name)>100: raise HTTPException(400)
+    name='sentinela-'+uuid.uuid4().hex[:16]; token=secrets.token_urlsafe(32)
+    try: result=await evolution.create(name,token)
+    except evolution.EvolutionError: return redirect('/connections?'+urlencode({'error':'Não foi possível criar a instância no Evolution Go.'}))
+    gateway_id=result.get('instanceId') or result.get('id') or name
+    with connect() as db:
+        db.execute('INSERT INTO instances(seller_name,instance_name,token,gateway_id,created_at,updated_at) VALUES(?,?,?,?,?,?)',(seller_name,name,token,gateway_id,timestamp(),timestamp()))
+        ident=db.execute('SELECT last_insert_rowid()').fetchone()[0]
+    return redirect(f'/connections/{ident}/connect')
+
+def instance(ident):
+    with connect() as db: row=db.execute('SELECT * FROM instances WHERE id=?',(ident,)).fetchone()
+    if not row or not row['instance_name'].startswith('sentinela-'): raise HTTPException(404)
+    return row
+@app.get('/connections/{ident}/connect',response_class=HTMLResponse)
+async def connection_qr(request:Request,ident:int):
+    row=instance(ident)
+    try:
+        await evolution.connect(row['token']); data=await evolution.qr(row['token'])
+        qr=data.get('code')
+        if not isinstance(qr,str) or not qr.startswith('data:image/png;base64,'): qr=None
+        with connect() as db: db.execute("UPDATE instances SET connection_status='waiting_qr',updated_at=? WHERE id=?",(timestamp(),ident))
+        return templates.TemplateResponse(request,'qr.html',{'instance':row,'qr':qr,'error':None})
+    except evolution.EvolutionError:
+        return templates.TemplateResponse(request,'qr.html',{'instance':row,'qr':None,'error':'Não foi possível obter o QR Code. Verifique o gateway e o webhook.'})
+@app.post('/connections/{ident}/reconnect')
+async def reconnect(ident:int):
+    row=instance(ident)
+    try: await evolution.reconnect(row['token'])
+    except evolution.EvolutionError: return redirect('/connections?error=Falha+ao+reconectar')
+    return redirect(f'/connections/{ident}/connect')
+@app.post('/connections/{ident}/toggle')
+def toggle(ident:int):
+    instance(ident)
+    with connect() as db: db.execute('UPDATE instances SET monitoring_enabled=1-monitoring_enabled,updated_at=? WHERE id=?',(timestamp(),ident))
+    return redirect('/connections')
+@app.post('/connections/{ident}/delete')
+async def delete(ident:int):
+    row=instance(ident)
+    try: await evolution.delete(row['gateway_id'])
+    except evolution.EvolutionError: return redirect('/connections?error=Falha+ao+remover+no+gateway')
+    with connect() as db: db.execute('DELETE FROM instances WHERE id=?',(ident,))
+    return redirect('/connections')
+@app.get('/settings',response_class=HTMLResponse)
+def settings_page(request:Request):
+    with connect() as db: cfg=settings(db)
+    return templates.TemplateResponse(request,'settings.html',{'cfg':cfg,'error':request.query_params.get('error')})
+@app.post('/settings')
+async def save_settings(request:Request):
+    form=await request.form()
+    try:
+        values={k:str(form.get(k,'')) for k in ('monitor_interval_minutes','response_timeout_minutes','business_start','business_end','message_limit','message_retention_days')}
+        for k,low,high in [('monitor_interval_minutes',1,1440),('response_timeout_minutes',1,10080),('message_limit',1,200),('message_retention_days',1,3650)]:
+            if not low<=int(values[k])<=high: raise ValueError()
+        if datetime.strptime(values['business_start'],'%H:%M').time()>=datetime.strptime(values['business_end'],'%H:%M').time(): raise ValueError()
+        days=form.getlist('business_days')
+        if not days or any(d not in '0123456' or len(d)!=1 for d in days): raise ValueError()
+        values['business_days']=','.join(sorted(set(days)))
+        for i in range(1,8): values[f'rule_R{i:03d}']='1' if form.get(f'rule_R{i:03d}') else '0'
+    except (ValueError,TypeError): return redirect('/settings?error=Configura%C3%A7%C3%A3o+inv%C3%A1lida')
+    with connect() as db: db.executemany('INSERT OR REPLACE INTO settings VALUES(?,?)',values.items())
+    schedule(); return redirect('/settings')

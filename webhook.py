@@ -1,0 +1,51 @@
+from datetime import datetime, timezone
+import hmac
+from fastapi import APIRouter, HTTPException, Request
+import config
+from database import connect
+
+router = APIRouter()
+def now(): return datetime.now(timezone.utc).isoformat()
+
+def ingest(db, payload):
+    name = payload.get('instance')
+    if isinstance(name, dict): name = name.get('name')
+    inst = db.execute('SELECT * FROM instances WHERE instance_name=?', (name,)).fetchone()
+    if not inst: return False
+    event = str(payload.get('event','')).upper().replace('.', '_')
+    data = payload.get('data') or {}
+    if event in ('CONNECTED','DISCONNECTED','LOGGED_OUT','LOGGEDOUT','CONNECTION_UPDATE'):
+        state = 'connected' if event == 'CONNECTED' else 'disconnected'
+        if event == 'CONNECTION_UPDATE': state = 'connected' if data.get('state') in ('open','connected') else 'disconnected'
+        db.execute('UPDATE instances SET connection_status=?,updated_at=? WHERE id=?',(state,now(),inst['id']))
+        return True
+    if event not in ('MESSAGE','SENDMESSAGE','SEND_MESSAGE','MESSAGES_UPSERT'): return False
+    if not isinstance(data, dict): return False
+    key = data.get('key') or {}
+    remote = key.get('remoteJid','')
+    if not isinstance(remote,str) or not remote.endswith('@s.whatsapp.net') or not key.get('id'): return False
+    msg = data.get('message') or {}
+    if not isinstance(msg,dict): return False
+    content = msg.get('conversation') or (msg.get('extendedTextMessage') or {}).get('text')
+    typ = 'text' if content else next((x for x in ('audioMessage','imageMessage','documentMessage','videoMessage') if x in msg), None)
+    if not typ: return False
+    try:
+        stamp = datetime.fromtimestamp(int(data.get('messageTimestamp')), timezone.utc).isoformat()
+    except (ValueError,TypeError,OverflowError,OSError): return False
+    current = now()
+    db.execute('INSERT OR IGNORE INTO conversations(instance_id,remote_id,contact_name,contact_phone,created_at,updated_at) VALUES(?,?,?,?,?,?)',(inst['id'],remote,data.get('pushName') if not key.get('fromMe') else None,remote.split('@')[0],current,current))
+    conv = db.execute('SELECT id FROM conversations WHERE instance_id=? AND remote_id=?',(inst['id'],remote)).fetchone()['id']
+    result = db.execute('INSERT OR IGNORE INTO messages(conversation_id,external_message_id,direction,message_type,content,timestamp,created_at) VALUES(?,?,?,?,?,?,?)',(conv,str(key['id']),'outbound' if key.get('fromMe') else 'inbound',typ,content,stamp,current))
+    if result.rowcount:
+        db.execute('UPDATE conversations SET last_message_at=MAX(COALESCE(last_message_at,?),?),updated_at=?,contact_name=COALESCE(?,contact_name) WHERE id=?',(stamp,stamp,current,data.get('pushName') if not key.get('fromMe') else None,conv))
+        db.execute('UPDATE instances SET last_activity_at=?,updated_at=? WHERE id=?',(current,current,inst['id']))
+    return bool(result.rowcount)
+
+@router.post('/webhook/{secret}', include_in_schema=False)
+async def webhook(secret: str, request: Request):
+    if not config.WEBHOOK_SECRET or not hmac.compare_digest(secret,config.WEBHOOK_SECRET): raise HTTPException(404)
+    try: payload = await request.json()
+    except ValueError: raise HTTPException(400)
+    if not isinstance(payload,dict): raise HTTPException(400)
+    with connect() as db: ingest(db,payload)
+    return {'ok':True}

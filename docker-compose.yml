@@ -1,0 +1,11 @@
+services:
+  sentinela:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    volumes:
+      - sentinela-data:/app/data
+volumes:
+  sentinela-data:
