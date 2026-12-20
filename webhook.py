@@ -68,13 +68,18 @@ async def webhook(secret: str, request: Request):
     with connect() as db:
         instance_name = payload.get('instance') or payload.get('instanceName')
         if isinstance(instance_name, dict): instance_name = instance_name.get('name')
-        known = isinstance(instance_name, str) and bool(db.execute('SELECT 1 FROM instances WHERE instance_name=?', (instance_name,)).fetchone())
+        instance_row = db.execute('SELECT phone_number FROM instances WHERE instance_name=?', (instance_name,)).fetchone() if isinstance(instance_name, str) else None
+        known = bool(instance_row)
         saved = ingest(db,payload)
     logging.getLogger('sentinela').info(json.dumps({
         'event': 'webhook_received', 'type': event, 'known_instance': known,
         'has_data': bool(data), 'has_key': bool(key), 'has_remote': bool(key.get('remoteJid') or key.get('Chat')),
         'has_id': bool(key.get('id') or key.get('ID')), 'has_message': bool(data.get('message') or data.get('Message')),
         'has_timestamp': bool(data.get('messageTimestamp') or key.get('Timestamp')),
+        'sender_present': bool(key.get('Sender')),
+        'sender_matches_chat': key.get('Sender') == key.get('Chat') if key.get('Sender') and key.get('Chat') else None,
+        'instance_phone_present': bool(instance_row and instance_row['phone_number']),
+        'sender_matches_instance': str(key.get('Sender', '')).split('@')[0].split(':')[0] == instance_row['phone_number'] if instance_row and instance_row['phone_number'] and key.get('Sender') else None,
         'from_me_field_present': 'IsFromMe' in key or 'fromMe' in key,
         'from_me': key.get('IsFromMe', key.get('fromMe')) if isinstance(key.get('IsFromMe', key.get('fromMe')), bool) else None,
         'processed': saved,
