@@ -1,1 +1,10 @@
-<!doctype html><html lang="pt-br"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sentinela</title><link rel="stylesheet" href="/static/style.css"><script src="https://unpkg.com/htmx.org@2.0.4" defer></script></head><body><header><strong>◉ SENTINELA</strong><nav><a href="/">Dashboard</a><a href="/connections">Conexões</a><a href="/settings">Configurações</a></nav><form method="post" action="/logout"><button>Sair</button></form></header><main>{% block content %}{% endblock %}</main></body></html>
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}Sentinela{% endblock %}</title>
+<link rel="stylesheet" href="/static/style.css"><script src="https://unpkg.com/htmx.org@2.0.4" defer></script></head>
+<body><a class="skip" href="#principal">Ir para o conteúdo</a>
+<header><a class="brand" href="/"><i aria-hidden="true"></i>SENTINELA</a>
+<nav aria-label="Principal">{% for href,label in [('/','Dashboard'),('/connections','Conexões'),('/settings','Configurações')] %}
+<a href="{{href}}" {% if request.url.path == href or (href != '/' and request.url.path.startswith(href ~ '/')) or (href == '/' and request.url.path.startswith('/alerts/')) %}aria-current="page"{% endif %}>{{label}}</a>{% endfor %}</nav>
+<form method="post" action="/logout"><button>Sair</button></form></header>
+<main id="principal">{% block content %}{% endblock %}</main></body></html>

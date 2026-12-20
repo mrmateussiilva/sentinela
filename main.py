@@ -44,6 +44,15 @@ app.mount('/static',StaticFiles(directory='static'),name='static')
 app.include_router(router)
 templates=Jinja2Templates(directory='templates')
 
+from zoneinfo import ZoneInfo
+
+def display_local_time(value):
+    if not value:
+        return '—'
+    return datetime.fromisoformat(value).astimezone(ZoneInfo(config.TIMEZONE)).strftime('%d/%m/%Y %H:%M')
+
+templates.env.filters['localtime'] = display_local_time
+
 @app.middleware('http')
 async def protect(request, call_next):
     path=request.url.path
