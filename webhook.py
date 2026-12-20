@@ -10,7 +10,7 @@ router = APIRouter()
 def now(): return datetime.now(timezone.utc).isoformat()
 
 def ingest(db, payload):
-    name = payload.get('instance')
+    name = payload.get('instance') or payload.get('instanceName')
     if isinstance(name, dict): name = name.get('name')
     inst = db.execute('SELECT * FROM instances WHERE instance_name=?', (name,)).fetchone()
     if not inst: return False
@@ -23,23 +23,32 @@ def ingest(db, payload):
         return True
     if event not in ('MESSAGE','SENDMESSAGE','SEND_MESSAGE','MESSAGES_UPSERT'): return False
     if not isinstance(data, dict): return False
-    key = data.get('key') or {}
+    info = data.get('Info') or {}
+    if not isinstance(info, dict): return False
+    if info.get('IsGroup'): return False
+    key = data.get('key') or {'remoteJid': info.get('Chat', ''), 'id': info.get('ID'), 'fromMe': info.get('IsFromMe', False)}
     remote = key.get('remoteJid','')
     if not isinstance(remote,str) or not remote.endswith('@s.whatsapp.net') or not key.get('id'): return False
-    msg = data.get('message') or {}
+    msg = data.get('message') or data.get('Message') or {}
     if not isinstance(msg,dict): return False
     content = msg.get('conversation') or (msg.get('extendedTextMessage') or {}).get('text')
     typ = 'text' if content else next((x for x in ('audioMessage','imageMessage','documentMessage','videoMessage') if x in msg), None)
     if not typ: return False
     try:
-        stamp = datetime.fromtimestamp(int(data.get('messageTimestamp')), timezone.utc).isoformat()
+        raw_timestamp = data.get('messageTimestamp') or info.get('Timestamp')
+        try:
+            stamp = datetime.fromtimestamp(int(raw_timestamp), timezone.utc).isoformat()
+        except (ValueError, TypeError):
+            parsed = datetime.fromisoformat(str(raw_timestamp).replace('Z', '+00:00'))
+            if parsed.tzinfo is None: return False
+            stamp = parsed.astimezone(timezone.utc).isoformat()
     except (ValueError,TypeError,OverflowError,OSError): return False
     current = now()
-    db.execute('INSERT OR IGNORE INTO conversations(instance_id,remote_id,contact_name,contact_phone,created_at,updated_at) VALUES(?,?,?,?,?,?)',(inst['id'],remote,data.get('pushName') if not key.get('fromMe') else None,remote.split('@')[0],current,current))
+    db.execute('INSERT OR IGNORE INTO conversations(instance_id,remote_id,contact_name,contact_phone,created_at,updated_at) VALUES(?,?,?,?,?,?)',(inst['id'],remote,(data.get('pushName') or info.get('PushName')) if not key.get('fromMe') else None,remote.split('@')[0],current,current))
     conv = db.execute('SELECT id FROM conversations WHERE instance_id=? AND remote_id=?',(inst['id'],remote)).fetchone()['id']
     result = db.execute('INSERT OR IGNORE INTO messages(conversation_id,external_message_id,direction,message_type,content,timestamp,created_at) VALUES(?,?,?,?,?,?,?)',(conv,str(key['id']),'outbound' if key.get('fromMe') else 'inbound',typ,content,stamp,current))
     if result.rowcount:
-        db.execute('UPDATE conversations SET last_message_at=MAX(COALESCE(last_message_at,?),?),updated_at=?,contact_name=COALESCE(?,contact_name) WHERE id=?',(stamp,stamp,current,data.get('pushName') if not key.get('fromMe') else None,conv))
+        db.execute('UPDATE conversations SET last_message_at=MAX(COALESCE(last_message_at,?),?),updated_at=?,contact_name=COALESCE(?,contact_name) WHERE id=?',(stamp,stamp,current,(data.get('pushName') or info.get('PushName')) if not key.get('fromMe') else None,conv))
         db.execute('UPDATE instances SET last_activity_at=?,updated_at=? WHERE id=?',(current,current,inst['id']))
     return bool(result.rowcount)
 
@@ -51,20 +60,20 @@ async def webhook(secret: str, request: Request):
     if not isinstance(payload,dict): raise HTTPException(400)
     data = payload.get('data')
     data = data if isinstance(data, dict) else {}
-    key = data.get('key')
+    key = data.get('key') or data.get('Info')
     key = key if isinstance(key, dict) else {}
     raw_event = str(payload.get('event', '')).upper().replace('.', '_')
     allowed = {'MESSAGE', 'MESSAGES_UPSERT', 'SENDMESSAGE', 'SEND_MESSAGE', 'CONNECTED', 'DISCONNECTED', 'LOGGEDOUT', 'LOGGED_OUT', 'CONNECTION_UPDATE'}
     event = raw_event if raw_event in allowed else 'other'
     with connect() as db:
-        instance_name = payload.get('instance')
+        instance_name = payload.get('instance') or payload.get('instanceName')
         if isinstance(instance_name, dict): instance_name = instance_name.get('name')
         known = isinstance(instance_name, str) and bool(db.execute('SELECT 1 FROM instances WHERE instance_name=?', (instance_name,)).fetchone())
         saved = ingest(db,payload)
     logging.getLogger('sentinela').info(json.dumps({
         'event': 'webhook_received', 'type': event, 'known_instance': known,
-        'has_data': bool(data), 'has_key': bool(key), 'has_remote': bool(key.get('remoteJid')),
-        'has_id': bool(key.get('id')), 'has_message': bool(data.get('message')),
-        'has_timestamp': bool(data.get('messageTimestamp')), 'processed': saved,
+        'has_data': bool(data), 'has_key': bool(key), 'has_remote': bool(key.get('remoteJid') or key.get('Chat')),
+        'has_id': bool(key.get('id') or key.get('ID')), 'has_message': bool(data.get('message') or data.get('Message')),
+        'has_timestamp': bool(data.get('messageTimestamp') or key.get('Timestamp')), 'processed': saved,
     }))
     return {'ok':True}
