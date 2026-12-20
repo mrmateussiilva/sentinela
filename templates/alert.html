@@ -1,1 +1,21 @@
-{% extends 'base.html' %}{% block content %}{% from 'partials/labels.html' import badge %}<a href="/">← Dashboard</a><h1>{{alert.rule_code}} · {{alert.description}}</h1><p>{{alert.seller_name}} / {{alert.contact_name or alert.contact_phone or 'Instância'}} · {{badge(alert.severity)}} {{badge(alert.status)}}</p><section><h2>Ação recomendada</h2><p>{{alert.recommended_action}}</p><h2>Evidência</h2><blockquote>{{alert.evidence}}</blockquote><div class="filters">{% for s,n in [('following','Acompanhar'),('resolved','Resolver'),('false_positive','Descartar')] %}<form method="post" action="/alerts/{{alert.id}}/{{s}}"><button>{{n}}</button></form>{% endfor %}</div></section><section><h2>Contexto recente</h2>{% for m in messages %}<p><small>{{m.timestamp|localtime}} · {{'Vendedor' if m.direction == 'outbound' else 'Cliente'}}</small><br>{{m.content or '[' ~ m.message_type ~ ']'}}</p>{% else %}<p>Sem mensagens disponíveis.</p>{% endfor %}</section>{% endblock %}
+{% extends 'base.html' %}
+{% from 'partials/labels.html' import badge %}
+{% block title %}{{ alert.rule_code }} · Sentinela{% endblock %}
+{% block content %}
+<a class="back" href="/">← Voltar ao painel</a>
+<div class="alert-meta">{{ badge(alert.severity) }} {{ badge(alert.status) }} <small>{{ alert.rule_code }}</small></div>
+<h1>{{ alert.description }}</h1>
+<p class="muted">{{ alert.seller_name }} · {{ alert.contact_name or alert.contact_phone or 'Instância' }}</p>
+<div class="detail-layout">
+  <section><h2>Ação recomendada</h2><p>{{ alert.recommended_action }}</p>
+    <h2>Evidência</h2><blockquote>{{ alert.evidence }}</blockquote>
+    <div class="filters">{% for s,n in [('following','Acompanhar'),('resolved','Resolver'),('false_positive','Descartar')] %}
+      <form method="post" action="/alerts/{{ alert.id }}/{{ s }}"><button>{{ n }}</button></form>
+    {% endfor %}</div>
+  </section>
+  <section><h2>Contexto recente</h2>
+    {% for m in messages %}<article class="message"><small>{{ 'Vendedor' if m.direction == 'outbound' else 'Cliente' }} · {{ m.timestamp|localtime }}</small><p>{{ m.content or '[' ~ m.message_type ~ ']' }}</p></article>
+    {% else %}<p class="muted">Sem mensagens disponíveis.</p>{% endfor %}
+  </section>
+</div>
+{% endblock %}

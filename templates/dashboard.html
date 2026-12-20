@@ -1,1 +1,39 @@
-{% extends 'base.html' %}{% block content %}<h1>Monitoramento comercial</h1><form method="get" class="filters"><select name="seller" aria-label="Filtrar por vendedor"><option value="">Todos vendedores</option>{% for i in instances %}<option value="{{i.id}}" {% if request.query_params.get('seller') == i.id|string %}selected{% endif %}>{{i.seller_name}}</option>{% endfor %}</select><select name="severity" aria-label="Filtrar por gravidade"><option value="">Todas gravidades</option>{% for v,n in [('critical','Crítica'),('high','Alta'),('medium','Média')] %}<option value="{{v}}" {% if request.query_params.get('severity') == v %}selected{% endif %}>{{n}}</option>{% endfor %}</select><select name="status" aria-label="Filtrar por estado"><option value="">Todos estados</option>{% for v,n in [('open','Aberta'),('following','Em acompanhamento'),('resolved','Resolvida'),('false_positive','Falso positivo')] %}<option value="{{v}}" {% if request.query_params.get('status') == v %}selected{% endif %}>{{n}}</option>{% endfor %}</select><button>Aplicar filtros</button>{% if request.url.query %}<a href="/">Limpar filtros</a>{% endif %}</form><div hx-get="/dashboard/partial{{ '?' ~ request.url.query if request.url.query else '' }}" hx-trigger="every 30s" hx-swap="innerHTML">{% include 'partials/dashboard_content.html' %}</div>{% endblock %}
+{% extends 'base.html' %}
+{% block title %}Monitoramento comercial · Sentinela{% endblock %}
+{% block content %}
+<h1>Monitoramento comercial</h1>
+<script defer src="/static/dashboard.js"></script>
+<div class="workspace">
+  <details class="filter-panel" open>
+    <summary>Filtros da fila</summary>
+    <form method="get">
+      <label>Vendedor
+        <select name="seller">
+          <option value="">Todos os vendedores</option>
+          {% for i in instances %}
+          <option value="{{ i.id }}" {% if request.query_params.get('seller') == i.id|string %}selected{% endif %}>{{ i.seller_name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      {% for field,title,all_label,options in [
+        ('severity','Gravidade','Todas as gravidades',[('critical','Crítica'),('high','Alta'),('medium','Média')]),
+        ('status','Estado','Todos os estados',[('open','Aberta'),('following','Em acompanhamento'),('resolved','Resolvida'),('false_positive','Falso positivo')])
+      ] %}
+      <label>{{ title }}
+        <select name="{{ field }}">
+          <option value="">{{ all_label }}</option>
+          {% for value,label in options %}
+          <option value="{{ value }}" {% if request.query_params.get(field) == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      {% endfor %}
+      <button class="primary">Aplicar filtros</button>
+      {% if request.query_params.get('seller') or request.query_params.get('severity') or request.query_params.get('status') %}<a href="/">Limpar filtros</a>{% endif %}
+    </form>
+  </details>
+  <div class="queue" hx-get="/dashboard/partial{{ '?' ~ request.url.query if request.url.query else '' }}" hx-trigger="every 30s" hx-swap="innerHTML">
+    {% include 'partials/dashboard_content.html' %}
+  </div>
+</div>
+{% endblock %}

@@ -1,3 +1,31 @@
 {% from 'partials/labels.html' import badge %}
-<div class="stats">{% for label,key in [('Ocorrências abertas','open'),('Críticas abertas','critical'),('Resolvidas','resolved'),('Conversas','conversations'),('Conectados','connected'),('Desconectados','disconnected')] %}<div class="card metric-{{key}}"><span>{{label}}</span><b>{{counts[key]}}</b></div>{% endfor %}</div><p class="muted">Última execução: {{cfg.get('last_monitor_run')|localtime}}</p><section><h2>Ocorrências</h2><div class="table"><table><thead><tr><th>Gravidade</th><th>Vendedor</th><th>Cliente</th><th>Ocorrência</th><th>Estado</th><th>Identificada</th></tr></thead><tbody>{% for a in alerts %}<tr><td>{{badge(a.severity)}}</td><td>{{a.seller_name}}</td><td>{{a.contact_name or a.contact_phone or ('Conexão' if not a.conversation_id else 'Cliente sem nome')}}</td><td><a href="/alerts/{{a.id}}">{{a.rule_code}} · {{a.description}}</a></td><td>{{badge(a.status)}}</td><td>{{a.created_at|localtime}}</td></tr>{% else %}<tr><td colspan="6">Nenhuma ocorrência encontrada.</td></tr>{% endfor %}</tbody></table></div></section>
-<section><h2>Pendências por vendedor</h2><div class="chips">{% for g in grouped %}<span>{{g.seller_name}} <b>{{g.total}}</b></span>{% else %}<span>Nenhum vendedor cadastrado.</span>{% endfor %}</div></section>
+<section class="overview">
+  <div class="section-heading"><h2>Visão geral</h2><small>Última execução · {{ cfg.get('last_monitor_run')|localtime }}</small></div>
+  <dl class="metrics">
+    {% for label,key in [('Em aberto','open'),('Críticas em aberto','critical'),('Resolvidas','resolved'),('Conversas','conversations'),('Conectados','connected'),('Desconectados','disconnected')] %}
+    <div><dt>{{ label }}</dt><dd class="{{ 'urgent' if key == 'critical' and counts[key] else '' }}">{{ counts[key] }}</dd></div>
+    {% endfor %}
+  </dl>
+</section>
+<section class="occurrences">
+  <div class="section-heading"><h2>Fila de ocorrências</h2></div>
+  {% if alerts %}
+  <table class="queue-table">
+    <thead><tr><th>Ocorrência</th><th>Gravidade</th><th>Estado</th><th>Identificada em</th></tr></thead>
+    <tbody>{% for a in alerts %}
+      <tr>
+        <td><a href="/alerts/{{ a.id }}">{{ a.description }}</a><small>{{ a.rule_code }} · {{ a.contact_name or a.contact_phone or ('Conexão' if not a.conversation_id else 'Cliente sem nome') }} · {{ a.seller_name }}</small></td>
+        <td>{{ badge(a.severity) }}</td><td>{{ badge(a.status) }}</td><td class="timestamp">{{ a.created_at|localtime }}</td>
+      </tr>
+    {% endfor %}</tbody>
+  </table>
+  {% else %}
+    <div class="empty"><strong>Nenhuma ocorrência encontrada</strong>
+    {% if request.query_params.get('seller') or request.query_params.get('severity') or request.query_params.get('status') %}
+    <p><a href="/">Ver ocorrências de todos os filtros</a></p>
+    {% else %}<p>As ocorrências identificadas pelo monitor aparecerão aqui.</p>{% endif %}</div>
+  {% endif %}
+</section>
+<section><h2>Pendências por vendedor</h2><div class="chips">
+  {% for g in grouped %}<span>{{ g.seller_name }} <b>{{ g.total }}</b></span>{% else %}<p class="muted">Nenhum vendedor cadastrado.</p>{% endfor %}
+</div></section>
