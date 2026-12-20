@@ -44,8 +44,33 @@ def ingest(db, payload):
             stamp = parsed.astimezone(timezone.utc).isoformat()
     except (ValueError,TypeError,OverflowError,OSError): return False
     current = now()
-    db.execute('INSERT OR IGNORE INTO conversations(instance_id,remote_id,contact_name,contact_phone,created_at,updated_at) VALUES(?,?,?,?,?,?)',(inst['id'],remote,(data.get('pushName') or info.get('PushName')) if not key.get('fromMe') else None,remote.split('@')[0] if remote.endswith('@s.whatsapp.net') else None,current,current))
-    conv = db.execute('SELECT id FROM conversations WHERE instance_id=? AND remote_id=?',(inst['id'],remote)).fetchone()['id']
+    # SenderAlt refers to the customer only on inbound messages; RecipientAlt on outbound.
+    alternate = info.get('RecipientAlt') if key.get('fromMe') else info.get('SenderAlt')
+    valid = lambda value: isinstance(value, str) and value.endswith(('@s.whatsapp.net', '@lid'))
+    addresses = [remote]
+    if valid(alternate) and alternate != remote and alternate.rsplit('@', 1)[-1] != remote.rsplit('@', 1)[-1]:
+        addresses.append(alternate)
+    found = []
+    for address in addresses:
+        row = db.execute('SELECT conversation_id AS id FROM conversation_aliases WHERE instance_id=? AND remote_id=? UNION SELECT id FROM conversations WHERE instance_id=? AND remote_id=?', (inst['id'], address, inst['id'], address)).fetchone()
+        if row and row['id'] not in found: found.append(row['id'])
+    phone = next((a.split('@')[0] for a in addresses if a.endswith('@s.whatsapp.net')), None)
+    if not found:
+        db.execute('INSERT INTO conversations(instance_id,remote_id,contact_name,contact_phone,created_at,updated_at) VALUES(?,?,?,?,?,?)',(inst['id'],remote,(data.get('pushName') or info.get('PushName')) if not key.get('fromMe') else None,phone,current,current))
+        found.append(db.execute('SELECT last_insert_rowid()').fetchone()[0])
+    conv = found[0]
+    for duplicate in found[1:]:
+        db.execute('DELETE FROM messages WHERE conversation_id=? AND external_message_id IN (SELECT external_message_id FROM messages WHERE conversation_id=?)', (duplicate, conv))
+        db.execute('UPDATE messages SET conversation_id=? WHERE conversation_id=?', (conv, duplicate))
+        db.execute('UPDATE alerts SET conversation_id=? WHERE conversation_id=?', (conv, duplicate))
+        db.execute('UPDATE conversation_aliases SET conversation_id=? WHERE conversation_id=?', (conv, duplicate))
+        old = db.execute('SELECT remote_id, contact_name, contact_phone, last_message_at FROM conversations WHERE id=?', (duplicate,)).fetchone()
+        db.execute("UPDATE conversations SET contact_name=COALESCE(contact_name,?),contact_phone=COALESCE(contact_phone,?),last_message_at=MAX(COALESCE(last_message_at,''),COALESCE(?,'')) WHERE id=?", (old['contact_name'], old['contact_phone'], old['last_message_at'], conv))
+        db.execute('INSERT OR REPLACE INTO conversation_aliases(instance_id,remote_id,conversation_id) VALUES(?,?,?)', (inst['id'], old['remote_id'], conv))
+        db.execute('DELETE FROM conversations WHERE id=?', (duplicate,))
+    for address in addresses:
+        db.execute('INSERT OR REPLACE INTO conversation_aliases(instance_id,remote_id,conversation_id) VALUES(?,?,?)', (inst['id'], address, conv))
+    if phone: db.execute('UPDATE conversations SET contact_phone=COALESCE(contact_phone,?) WHERE id=?', (phone, conv))
     result = db.execute('INSERT OR IGNORE INTO messages(conversation_id,external_message_id,direction,message_type,content,timestamp,created_at) VALUES(?,?,?,?,?,?,?)',(conv,str(key['id']),'outbound' if key.get('fromMe') else 'inbound',typ,content,stamp,current))
     if result.rowcount:
         db.execute('UPDATE conversations SET last_message_at=MAX(COALESCE(last_message_at,?),?),updated_at=?,contact_name=COALESCE(?,contact_name) WHERE id=?',(stamp,stamp,current,(data.get('pushName') or info.get('PushName')) if not key.get('fromMe') else None,conv))
