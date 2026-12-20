@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
 import hmac
+import json
+import logging
 from fastapi import APIRouter, HTTPException, Request
 import config
 from database import connect
@@ -47,5 +49,22 @@ async def webhook(secret: str, request: Request):
     try: payload = await request.json()
     except ValueError: raise HTTPException(400)
     if not isinstance(payload,dict): raise HTTPException(400)
-    with connect() as db: ingest(db,payload)
+    data = payload.get('data')
+    data = data if isinstance(data, dict) else {}
+    key = data.get('key')
+    key = key if isinstance(key, dict) else {}
+    raw_event = str(payload.get('event', '')).upper().replace('.', '_')
+    allowed = {'MESSAGE', 'MESSAGES_UPSERT', 'SENDMESSAGE', 'SEND_MESSAGE', 'CONNECTED', 'DISCONNECTED', 'LOGGEDOUT', 'LOGGED_OUT', 'CONNECTION_UPDATE'}
+    event = raw_event if raw_event in allowed else 'other'
+    with connect() as db:
+        instance_name = payload.get('instance')
+        if isinstance(instance_name, dict): instance_name = instance_name.get('name')
+        known = isinstance(instance_name, str) and bool(db.execute('SELECT 1 FROM instances WHERE instance_name=?', (instance_name,)).fetchone())
+        saved = ingest(db,payload)
+    logging.getLogger('sentinela').info(json.dumps({
+        'event': 'webhook_received', 'type': event, 'known_instance': known,
+        'has_data': bool(data), 'has_key': bool(key), 'has_remote': bool(key.get('remoteJid')),
+        'has_id': bool(key.get('id')), 'has_message': bool(data.get('message')),
+        'has_timestamp': bool(data.get('messageTimestamp')), 'processed': saved,
+    }))
     return {'ok':True}
