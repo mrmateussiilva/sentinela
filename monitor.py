@@ -57,7 +57,11 @@ async def analyze_conversation(db, conv, cfg):
     elif not waiting: resolve_rule(db,conv['id'],'R002')
     if changed:
         source=[{'id':m['external_message_id'],'direction':m['direction'],'text':m['content'] or '[mídia]','timestamp':m['timestamp']} for m in messages]
+        db.commit()  # Release SQLite's writer lock while the provider is running.
         result=await classify(source)
+        current = db.execute('SELECT updated_at FROM conversations WHERE id=?', (conv['id'],)).fetchone()
+        if not current or current['updated_at'] != conv['updated_at']:
+            return
         if result:
             mapping={'quote_pending':'R003','commitment_pending':'R004','event_pending':'R005','repeated_request':'R007','payment_pending':'R002'}
             code=mapping.get(result.category)
@@ -69,6 +73,18 @@ async def analyze_conversation(db, conv, cfg):
             state=result.model_dump_json()
         else: state=conv['analysis_state']
         db.execute('UPDATE conversations SET last_analysis_at=?,analysis_state=? WHERE id=?',(now().isoformat(),state,conv['id']))
+
+async def check_conversation(conversation_id):
+    try:
+        with connect() as db:
+            conv = db.execute(
+                'SELECT c.* FROM conversations c JOIN instances i ON i.id=c.instance_id '
+                'WHERE c.id=? AND i.monitoring_enabled=1', (conversation_id,)
+            ).fetchone()
+            if conv:
+                await analyze_conversation(db, conv, settings(db))
+    except Exception:
+        log.error('{"event":"conversation_analysis_failed"}')
 
 async def run_monitor():
     with connect() as db:
@@ -95,9 +111,7 @@ async def run_monitor():
     with connect() as db:
         conversations=db.execute('SELECT c.* FROM conversations c JOIN instances i ON i.id=c.instance_id WHERE i.monitoring_enabled=1').fetchall()
     for conv in conversations:
-        try:
-            with connect() as db: await analyze_conversation(db,conv,cfg)
-        except Exception: log.error('{"event":"conversation_analysis_failed"}')
+        await check_conversation(conv['id'])
     with connect() as db:
         cutoff=(now()-timedelta(days=int(cfg['message_retention_days']))).isoformat()
         db.execute('DELETE FROM messages WHERE timestamp < ?', (cutoff,))

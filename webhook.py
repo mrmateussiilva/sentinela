@@ -2,14 +2,15 @@ from datetime import datetime, timezone
 import hmac
 import json
 import logging
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import BackgroundTasks, APIRouter, HTTPException, Request
+import monitor
 import config
 from database import connect
 
 router = APIRouter()
 def now(): return datetime.now(timezone.utc).isoformat()
 
-def ingest(db, payload):
+def ingest(db, payload, *, on_message=None):
     name = payload.get('instance') or payload.get('instanceName')
     if isinstance(name, dict): name = name.get('name')
     inst = db.execute('SELECT * FROM instances WHERE instance_name=?', (name,)).fetchone()
@@ -75,10 +76,12 @@ def ingest(db, payload):
     if result.rowcount:
         db.execute('UPDATE conversations SET last_message_at=MAX(COALESCE(last_message_at,?),?),updated_at=?,contact_name=COALESCE(?,contact_name) WHERE id=?',(stamp,stamp,current,(data.get('pushName') or info.get('PushName')) if not key.get('fromMe') else None,conv))
         db.execute('UPDATE instances SET last_activity_at=?,updated_at=? WHERE id=?',(current,current,inst['id']))
+        if on_message is not None:
+            on_message(conv)
     return bool(result.rowcount)
 
 @router.post('/webhook/{secret}', include_in_schema=False)
-async def webhook(secret: str, request: Request):
+async def webhook(secret: str, request: Request, background_tasks: BackgroundTasks):
     if not config.WEBHOOK_SECRET or not hmac.compare_digest(secret,config.WEBHOOK_SECRET): raise HTTPException(404)
     try: payload = await request.json()
     except ValueError: raise HTTPException(400)
@@ -98,7 +101,7 @@ async def webhook(secret: str, request: Request):
         if isinstance(instance_name, dict): instance_name = instance_name.get('name')
         instance_row = db.execute('SELECT phone_number FROM instances WHERE instance_name=?', (instance_name,)).fetchone() if isinstance(instance_name, str) else None
         known = bool(instance_row)
-        saved = ingest(db,payload)
+        saved = ingest(db, payload, on_message=lambda cid: background_tasks.add_task(monitor.check_conversation, cid))
     logging.getLogger('sentinela').info(json.dumps({
         'event': 'webhook_received', 'type': event, 'known_instance': known,
         'has_data': bool(data), 'has_key': bool(key), 'has_remote': bool(key.get('remoteJid') or key.get('Chat')),
