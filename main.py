@@ -131,6 +131,14 @@ async def connection_qr(request:Request,ident:int):
     row=instance(ident)
     try:
         try:
+            state = await evolution.status(row['token'])
+            if state.get('connected') and state.get('loggedIn'):
+                with connect() as db:
+                    db.execute("UPDATE instances SET connection_status='connected',updated_at=? WHERE id=?", (timestamp(),ident))
+                return templates.TemplateResponse(request,'qr.html',{'instance':row,'qr':None,'error':'Esta instância já está conectada ao WhatsApp.'})
+        except evolution.EvolutionError:
+            pass
+        try:
             await evolution.connect(row['token'])
         except evolution.EvolutionError as exc:
             logging.getLogger('sentinela').warning('gateway_connect_failed: %s', exc)

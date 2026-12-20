@@ -27,6 +27,10 @@ async def connect(token):
     url = config.WEBHOOK_BASE_URL + '/webhook/' + quote(config.WEBHOOK_SECRET, safe='')
     return await request('POST','/instance/connect',token,{'webhookUrl':url,'subscribe':['MESSAGE','SEND_MESSAGE','CONNECTION']})
 async def qr(token): return await request('GET','/instance/qr',token)
-async def status(token): return await request('GET','/instance/status',token)
+async def status(token):
+    data = await request('GET','/instance/status',token)
+    if isinstance(data, dict):
+        return {**data, 'connected': data.get('connected', data.get('Connected', False)), 'loggedIn': data.get('loggedIn', data.get('LoggedIn', False)), 'myJid': data.get('myJid', data.get('MyJid'))}
+    raise EvolutionError('Gateway retornou status inválido')
 async def reconnect(token): return await request('POST','/instance/reconnect',token,{})
 async def delete(gateway_id): return await request('DELETE','/instance/delete/'+quote(gateway_id,safe=''))
