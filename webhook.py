@@ -28,7 +28,7 @@ def ingest(db, payload):
     if info.get('IsGroup'): return False
     key = data.get('key') or {'remoteJid': info.get('Chat', ''), 'id': info.get('ID'), 'fromMe': info.get('IsFromMe', False)}
     remote = key.get('remoteJid','')
-    if not isinstance(remote,str) or not remote.endswith('@s.whatsapp.net') or not key.get('id'): return False
+    if not isinstance(remote,str) or not remote.endswith(('@s.whatsapp.net', '@lid')) or not key.get('id'): return False
     msg = data.get('message') or data.get('Message') or {}
     if not isinstance(msg,dict): return False
     content = msg.get('conversation') or (msg.get('extendedTextMessage') or {}).get('text')
@@ -44,7 +44,7 @@ def ingest(db, payload):
             stamp = parsed.astimezone(timezone.utc).isoformat()
     except (ValueError,TypeError,OverflowError,OSError): return False
     current = now()
-    db.execute('INSERT OR IGNORE INTO conversations(instance_id,remote_id,contact_name,contact_phone,created_at,updated_at) VALUES(?,?,?,?,?,?)',(inst['id'],remote,(data.get('pushName') or info.get('PushName')) if not key.get('fromMe') else None,remote.split('@')[0],current,current))
+    db.execute('INSERT OR IGNORE INTO conversations(instance_id,remote_id,contact_name,contact_phone,created_at,updated_at) VALUES(?,?,?,?,?,?)',(inst['id'],remote,(data.get('pushName') or info.get('PushName')) if not key.get('fromMe') else None,remote.split('@')[0] if remote.endswith('@s.whatsapp.net') else None,current,current))
     conv = db.execute('SELECT id FROM conversations WHERE instance_id=? AND remote_id=?',(inst['id'],remote)).fetchone()['id']
     result = db.execute('INSERT OR IGNORE INTO messages(conversation_id,external_message_id,direction,message_type,content,timestamp,created_at) VALUES(?,?,?,?,?,?,?)',(conv,str(key['id']),'outbound' if key.get('fromMe') else 'inbound',typ,content,stamp,current))
     if result.rowcount:
