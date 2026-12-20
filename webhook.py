@@ -74,6 +74,9 @@ async def webhook(secret: str, request: Request):
         'event': 'webhook_received', 'type': event, 'known_instance': known,
         'has_data': bool(data), 'has_key': bool(key), 'has_remote': bool(key.get('remoteJid') or key.get('Chat')),
         'has_id': bool(key.get('id') or key.get('ID')), 'has_message': bool(data.get('message') or data.get('Message')),
-        'has_timestamp': bool(data.get('messageTimestamp') or key.get('Timestamp')), 'processed': saved,
+        'has_timestamp': bool(data.get('messageTimestamp') or key.get('Timestamp')),
+        'from_me_field_present': 'IsFromMe' in key or 'fromMe' in key,
+        'from_me': key.get('IsFromMe', key.get('fromMe')) if isinstance(key.get('IsFromMe', key.get('fromMe')), bool) else None,
+        'processed': saved,
     }))
     return {'ok':True}
