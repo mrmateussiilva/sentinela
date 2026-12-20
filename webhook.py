@@ -62,6 +62,9 @@ async def webhook(secret: str, request: Request):
     data = data if isinstance(data, dict) else {}
     key = data.get('key') or data.get('Info')
     key = key if isinstance(key, dict) else {}
+    chat = key.get('remoteJid') or key.get('Chat') or ''
+    domain = chat.rsplit('@', 1)[-1] if isinstance(chat, str) and '@' in chat else ''
+    chat_kind = domain if domain in {'s.whatsapp.net', 'lid', 'g.us', 'broadcast'} else 'other'
     raw_event = str(payload.get('event', '')).upper().replace('.', '_')
     allowed = {'MESSAGE', 'MESSAGES_UPSERT', 'SENDMESSAGE', 'SEND_MESSAGE', 'CONNECTED', 'DISCONNECTED', 'LOGGEDOUT', 'LOGGED_OUT', 'CONNECTION_UPDATE'}
     event = raw_event if raw_event in allowed else 'other'
@@ -76,6 +79,7 @@ async def webhook(secret: str, request: Request):
         'has_data': bool(data), 'has_key': bool(key), 'has_remote': bool(key.get('remoteJid') or key.get('Chat')),
         'has_id': bool(key.get('id') or key.get('ID')), 'has_message': bool(data.get('message') or data.get('Message')),
         'has_timestamp': bool(data.get('messageTimestamp') or key.get('Timestamp')),
+        'chat_kind': chat_kind, 'is_group': key.get('IsGroup') is True,
         'sender_present': bool(key.get('Sender')),
         'sender_matches_chat': key.get('Sender') == key.get('Chat') if key.get('Sender') and key.get('Chat') else None,
         'instance_phone_present': bool(instance_row and instance_row['phone_number']),
