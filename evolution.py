@@ -20,6 +20,7 @@ async def request(method, path, token=None, body=None):
         raise EvolutionError('Gateway indisponível ou resposta inválida') from exc
 
 async def list_instances(): return await request('GET','/instance/all')
+async def info(gateway_id): return await request('GET','/instance/info/'+quote(gateway_id,safe=''))
 async def create(name, token):
     return await request('POST','/instance/create',body={'name':name,'token':token})
 async def connect(token):

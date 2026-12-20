@@ -77,6 +77,13 @@ async def run_monitor():
     for inst in instances:
         try:
             result=await evolution.status(inst['token'])
+            if not result.get('myJid') and inst['gateway_id']:
+                try:
+                    details = await evolution.info(inst['gateway_id'])
+                    if isinstance(details, dict):
+                        result['myJid'] = details.get('jid') or details.get('Jid')
+                except evolution.EvolutionError:
+                    pass
             state='connected' if result.get('connected') and result.get('loggedIn') else 'disconnected'
             with connect() as db:
                 db.execute('UPDATE instances SET connection_status=?,phone_number=COALESCE(?,phone_number),updated_at=? WHERE id=?',(state,(result.get('myJid') or '').split('@')[0] or None,now().isoformat(),inst['id']))
