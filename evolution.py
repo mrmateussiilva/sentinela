@@ -14,8 +14,10 @@ async def request(method, path, token=None, body=None):
             r = await client.request(method, config.EVOLUTION_BASE_URL + path, headers={'apikey': token or config.EVOLUTION_API_KEY}, json=body)
             r.raise_for_status()
             return r.json().get('data', {})
+    except httpx.HTTPStatusError as exc:
+        raise EvolutionError(f'Gateway retornou HTTP {exc.response.status_code}') from exc
     except (httpx.HTTPError, ValueError, AttributeError) as exc:
-        raise EvolutionError('Evolution Go indisponível ou rejeitou a operação') from exc
+        raise EvolutionError('Gateway indisponível ou resposta inválida') from exc
 
 async def list_instances(): return await request('GET','/instance/all')
 async def create(name, token):

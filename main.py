@@ -40,7 +40,6 @@ async def lifespan(app):
     scheduler.shutdown(wait=False)
 
 app=FastAPI(lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
-app.add_middleware(SessionMiddleware,secret_key=config.SECRET_KEY or 'not-configured',https_only=config.env('APP_ENV','production')=='production',same_site='strict',max_age=28800)
 app.mount('/static',StaticFiles(directory='static'),name='static')
 app.include_router(router)
 templates=Jinja2Templates(directory='templates')
@@ -53,10 +52,12 @@ async def protect(request, call_next):
     if not request.session.get('authenticated'): return redirect('/login')
     if request.method not in ('GET','HEAD','OPTIONS'):
         origin=request.headers.get('origin')
-        if not origin or origin.rstrip('/') != str(request.base_url).rstrip('/'):
+        if not origin or origin.rstrip('/') != (config.WEBHOOK_BASE_URL or str(request.base_url).rstrip('/')):
             # Proxy deployments must set forwarded headers correctly.
-            raise HTTPException(403,'Origem inválida')
+            return HTMLResponse('Origem inválida', status_code=403)
     return await call_next(request)
+
+app.add_middleware(SessionMiddleware,secret_key=config.SECRET_KEY or 'not-configured',https_only=config.env('APP_ENV','production')=='production',same_site='strict',max_age=28800)
 
 @app.get('/health')
 def health():
@@ -129,9 +130,22 @@ def instance(ident):
 async def connection_qr(request:Request,ident:int):
     row=instance(ident)
     try:
-        await evolution.connect(row['token']); data=await evolution.qr(row['token'])
-        qr=data.get('code')
-        if not isinstance(qr,str) or not qr.startswith('data:image/png;base64,'): qr=None
+        try:
+            await evolution.connect(row['token'])
+        except evolution.EvolutionError as exc:
+            logging.getLogger('sentinela').warning('gateway_connect_failed: %s', exc)
+            return templates.TemplateResponse(request,'qr.html',{'instance':row,'qr':None,'error':f'Falha ao iniciar conexão: {exc}. Verifique os logs do Evolution Go.'})
+        try:
+            data=await evolution.qr(row['token'])
+        except evolution.EvolutionError as exc:
+            logging.getLogger('sentinela').warning('gateway_qr_failed: %s', exc)
+            return templates.TemplateResponse(request,'qr.html',{'instance':row,'qr':None,'error':f'Falha ao consultar QR Code: {exc}.'})
+        qr = data.get('Qrcode') or data.get('qrcode') or data.get('code')
+        if isinstance(qr, str) and qr.startswith('iVBORw0KGgo'):
+            qr = 'data:image/png;base64,' + qr
+        if not isinstance(qr, str) or not qr.startswith('data:image/png;base64,'):
+            logging.getLogger('sentinela').warning('gateway_qr_format_unknown: fields=%s', sorted(data.keys()) if isinstance(data, dict) else [])
+            qr = None
         with connect() as db: db.execute("UPDATE instances SET connection_status='waiting_qr',updated_at=? WHERE id=?",(timestamp(),ident))
         return templates.TemplateResponse(request,'qr.html',{'instance':row,'qr':qr,'error':None})
     except evolution.EvolutionError:
