@@ -115,11 +115,26 @@ def dashboard_partial(request:Request):
                                      dict(board.dashboard_data(request), refresh=True))
 
 @app.get('/history',response_class=HTMLResponse)
-def history(request:Request, page:int=1):
+def history(request: Request, page: int = 1, q: str = '', status: str = ''):
     page = max(1, min(page, 100000000))
+    term = q.strip()
+    conditions = []
+    params = []
+    if term:
+        conditions.append("""(instr(lower(i.seller_name), lower(?)) > 0
+            OR instr(lower(coalesce(c.contact_name,'')), lower(?)) > 0
+            OR instr(coalesce(c.contact_phone,''), ?) > 0)""")
+        params.extend([term] * 3)
+    if status:
+        conditions.append('a.status = ?')
+        params.append(status)
+    where = ' WHERE ' + ' AND '.join(conditions) if conditions else ''
     with connect() as db:
-        rows = db.execute(board.SELECT+' ORDER BY a.updated_at DESC,a.id DESC LIMIT 51 OFFSET ?',((page-1)*50,)).fetchall()
-    return templates.TemplateResponse(request,'history.html',{'alerts':rows[:50],'more':len(rows)>50,'page':page})
+        rows = db.execute(board.SELECT + where + ' ORDER BY a.updated_at DESC,a.id DESC LIMIT 51 OFFSET ?',
+                          [*params, (page - 1) * 50]).fetchall()
+    return templates.TemplateResponse(request, 'history.html', {
+        'alerts': rows[:50], 'more': len(rows) > 50, 'page': page, 'q': term, 'status': status,
+    })
 
 def render_alert(request, alert_id, partial):
     with connect() as db:

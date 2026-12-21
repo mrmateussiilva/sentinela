@@ -1,7 +1,31 @@
 {% extends 'base.html' %}
-{% from 'partials/labels.html' import badge %}
-{% block content %}<h1>Histórico</h1><section><h2>Ocorrências por última atualização</h2>
-<div class="table"><table><thead><tr><th>Ocorrência</th><th>Cliente ou conexão</th><th>Vendedor</th><th>Estado</th><th>Atualizada em</th></tr></thead><tbody>
-{% for a in alerts %}<tr><td><a href="/alerts/{{ a.id }}">{{ categories.get(a.category,a.category) }}</a></td><td>{{ a.contact_name or a.contact_phone or 'Conexão' }}</td><td>{{ a.seller_name }}</td><td>{{ badge(a.status) }}</td><td>{{ a.updated_at|localtime }}</td></tr>
-{% else %}<tr><td colspan="5">Nenhuma ocorrência registrada.</td></tr>{% endfor %}</tbody></table></div>
-<div class="filters">{% if page>1 %}<a href="?page={{ page-1 }}">Anterior</a>{% endif %}{% if more %}<a href="?page={{ page+1 }}">Próxima</a>{% endif %}</div></section>{% endblock %}
+{% from 'partials/labels.html' import badge, labels %}
+{% block title %}Histórico · Sentinela{% endblock %}
+{% block content %}
+<header class="page-heading"><div><h1>Histórico</h1><p>Consulte ocorrências em qualquer estado, das mais recentes às mais antigas.</p></div></header>
+<section>
+  <form class="toolbar" method="get" action="/history">
+    <label>Cliente ou vendedor<input type="search" name="q" value="{{ q }}" placeholder="Nome ou telefone"></label>
+    <label>Estado<select name="status"><option value="">Todos</option>
+      {% for key in ['open','following','resolved','false_positive'] %}
+      <option value="{{ key }}" {% if status == key %}selected{% endif %}>{{ labels[key] }}</option>
+      {% endfor %}
+    </select></label>
+    <button class="primary">Filtrar</button>{% if q or status %}<a href="/history">Limpar filtros</a>{% endif %}
+  </form>
+  {% if alerts %}
+  <div class="table"><table aria-label="Histórico de ocorrências"><thead><tr><th>Ocorrência</th><th>Cliente ou conexão</th><th>Vendedor</th><th>Estado</th><th>Atualizada em</th></tr></thead><tbody>
+  {% for a in alerts %}
+  <tr><td><a href="/alerts/{{ a.id }}">{{ categories.get(a.category,a.category) }}</a></td><td>{{ a.contact_name or a.contact_phone or 'Conexão' }}</td><td>{{ a.seller_name }}</td><td>{{ badge(a.status) }}</td><td>{{ a.updated_at|localtime }}</td></tr>
+  {% endfor %}</tbody></table></div>
+  {% else %}
+  <div class="empty"><h2>{{ 'Nenhuma ocorrência nesta página' if page > 1 else 'Nenhum resultado' if q or status else 'Nenhuma ocorrência registrada' }}</h2>
+  {% if q or status %}<p>Tente outro nome, telefone ou estado.</p>{% endif %}</div>
+  {% endif %}
+  {% if page > 1 or more %}
+  <nav class="history-pages" aria-label="Páginas do histórico"><span>Página {{ page }}</span>
+  {% if page > 1 %}<a rel="prev" href="/history?{{ {'q':q,'status':status,'page':page-1}|urlencode }}">Anterior</a>{% endif %}
+  {% if more %}<a rel="next" href="/history?{{ {'q':q,'status':status,'page':page+1}|urlencode }}">Próxima</a>{% endif %}</nav>
+  {% endif %}
+</section>
+{% endblock %}

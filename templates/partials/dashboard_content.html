@@ -1,6 +1,14 @@
 {% from 'partials/icons.html' import icon %}
 {% from 'partials/labels.html' import badge %}
 {% if refresh %}{% include 'partials/metrics.html' %}{% include 'partials/monitor_status.html' %}{% endif %}
+{% if not instances %}
+<section class="first-connection">
+  {{ icon('cable') }}
+  <div><h2>Conecte sua primeira conta</h2>
+  <p>Cadastre um vendedor e vincule o WhatsApp corporativo pelo QR Code para começar a acompanhar as pendências.</p></div>
+  <a class="action-link" href="/connections">Configurar conexão {{ icon('arrow-right') }}</a>
+</section>
+{% else %}
 <div class="lanes">
 {% for key,title in [('critical','Críticas'),('attention','Atenção'),('following','Em acompanhamento'),('resolved','Resolvidas')] %}
 <section class="lane lane-{{ key }}" aria-label="{{ title }}">
@@ -17,3 +25,4 @@
 </article>
 {% else %}<p class="lane-empty">{{ 'Nenhuma resolvida hoje' if key=='resolved' else 'Nenhuma ocorrência' }}</p>{% endfor %}
 </section>{% endfor %}</div>
+{% endif %}

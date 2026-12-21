@@ -80,3 +80,33 @@ def test_r006_webhook_and_poll_share_transition(tmp_path, monkeypatch):
     assert db.execute('SELECT status FROM alerts').fetchone()[0] == 'resolved'
     monitor.record_connection(db, 1, 'disconnected')
     assert db.execute('SELECT count(*) FROM alerts').fetchone()[0] == 2
+
+
+def test_history_keeps_search_and_status_when_paging(tmp_path, monkeypatch):
+    from html import unescape
+    from urllib.parse import parse_qs, urlsplit
+    import re
+    from starlette.requests import Request
+    import main
+
+    db = fixture(tmp_path, monkeypatch)
+    db.execute("UPDATE instances SET seller_name='Ana & Bia'")
+    db.executemany("""INSERT INTO alerts(instance_id,rule_code,severity,category,description,
+        recommended_action,evidence,evidence_key,created_at,updated_at)
+        VALUES(1,'R006','critical','disconnected','desc','action','evidence',?,
+               '2026-01-01','2026-01-01')""", [(str(i),) for i in range(52)])
+    db.execute("UPDATE alerts SET status='resolved' WHERE id=1")
+    db.commit()
+    db.close()
+    request = Request({'type': 'http', 'path': '/history', 'query_string': b'',
+                       'scheme': 'http', 'headers': [], 'app': main.app})
+    first = main.history(request, q='Ana & Bia', status='open')
+    assert len(first.context['alerts']) == 50
+    link = re.search(r'rel="next" href="([^"]+)"', first.body.decode()).group(1)
+    assert parse_qs(urlsplit(unescape(link)).query) == {
+        'q': ['Ana & Bia'], 'status': ['open'], 'page': ['2']}
+    second = main.history(request, page=2, q='Ana & Bia', status='open')
+    assert len(second.context['alerts']) == 1
+    assert not second.context['more']
+    empty = main.history(request, q='Outro', status='open')
+    assert 'Nenhum resultado' in empty.body.decode()
