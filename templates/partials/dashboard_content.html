@@ -1,31 +1,19 @@
+{% from 'partials/icons.html' import icon %}
 {% from 'partials/labels.html' import badge %}
-<section class="overview">
-  <div class="section-heading"><h2>Visão geral</h2><small>Última execução · {{ cfg.get('last_monitor_run')|localtime }}</small></div>
-  <dl class="metrics">
-    {% for label,key in [('Em aberto','open'),('Críticas em aberto','critical'),('Resolvidas','resolved'),('Conversas','conversations'),('Conectados','connected'),('Desconectados','disconnected')] %}
-    <div><dt>{{ label }}</dt><dd class="{{ 'urgent' if key == 'critical' and counts[key] else '' }}">{{ counts[key] }}</dd></div>
-    {% endfor %}
-  </dl>
-</section>
-<section class="occurrences">
-  <div class="section-heading"><h2>Fila de ocorrências</h2></div>
-  {% if alerts %}
-  <table class="queue-table">
-    <thead><tr><th>Ocorrência</th><th>Gravidade</th><th>Estado</th><th>Identificada em</th></tr></thead>
-    <tbody>{% for a in alerts %}
-      <tr>
-        <td><a href="/alerts/{{ a.id }}">{{ a.description }}</a><small>{{ a.rule_code }} · {{ a.contact_name or a.contact_phone or ('Conexão' if not a.conversation_id else 'Cliente sem nome') }} · {{ a.seller_name }}</small></td>
-        <td>{{ badge(a.severity) }}</td><td>{{ badge(a.status) }}</td><td class="timestamp">{{ a.created_at|localtime }}</td>
-      </tr>
-    {% endfor %}</tbody>
-  </table>
-  {% else %}
-    <div class="empty"><strong>Nenhuma ocorrência encontrada</strong>
-    {% if request.query_params.get('seller') or request.query_params.get('severity') or request.query_params.get('status') %}
-    <p><a href="/">Ver ocorrências de todos os filtros</a></p>
-    {% else %}<p>As ocorrências identificadas pelo monitor aparecerão aqui.</p>{% endif %}</div>
-  {% endif %}
-</section>
-<section><h2>Pendências por vendedor</h2><div class="chips">
-  {% for g in grouped %}<span>{{ g.seller_name }} <b>{{ g.total }}</b></span>{% else %}<p class="muted">Nenhum vendedor cadastrado.</p>{% endfor %}
-</div></section>
+{% if refresh %}{% include 'partials/metrics.html' %}{% include 'partials/monitor_status.html' %}{% endif %}
+<div class="lanes">
+{% for key,title in [('critical','Críticas'),('attention','Atenção'),('following','Em acompanhamento'),('resolved','Resolvidas')] %}
+<section class="lane lane-{{ key }}" aria-label="{{ title }}">
+<h3><i aria-hidden="true"></i>{{ title }} <span>{{ columns[key]|length }}</span></h3>
+{% for a in columns[key] %}
+<article class="ticket">
+<div class="ticket-heading"><small>{{ categories.get(a.category,a.category) }}</small>{{ badge(a.severity) }}</div>
+<a class="ticket-link" href="/alerts/{{ a.id }}" hx-get="/alerts/{{ a.id }}" hx-target="#drawer-content">{{ a.contact_name or a.contact_phone or 'Cliente sem identificação' }}</a>
+<p>{{ a.description }}</p>
+{% if a.deadline %}<div class="deadline">{{ icon('calendar') }} Prazo · {{ a.deadline|brdate }}</div>{% endif %}
+<div class="ticket-meta"><span>{{ icon('user') }}{{ a.seller_name }}</span><span title="Tempo de espera">{{ icon('clock') }}{{ a.wait }}</span></div>
+{% if key != 'resolved' %}{% set action = 'resolved' if key=='following' else 'following' %}
+<form method="post" action="/alerts/{{ a.id }}/{{ action }}" hx-post="/alerts/{{ a.id }}/{{ action }}" hx-swap="none"><button>{{ 'Resolver' if key=='following' else 'Acompanhar' }} {{ icon('arrow-right') }}</button></form>{% endif %}
+</article>
+{% else %}<p class="lane-empty">{{ 'Nenhuma resolvida hoje' if key=='resolved' else 'Nenhuma ocorrência' }}</p>{% endfor %}
+</section>{% endfor %}</div>

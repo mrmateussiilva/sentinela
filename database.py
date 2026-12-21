@@ -19,6 +19,25 @@ def init_db():
         CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, external_message_id TEXT NOT NULL, direction TEXT NOT NULL, message_type TEXT NOT NULL, content TEXT, timestamp TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(conversation_id, external_message_id));
         CREATE TABLE IF NOT EXISTS alerts (id INTEGER PRIMARY KEY, conversation_id INTEGER REFERENCES conversations(id) ON DELETE CASCADE, instance_id INTEGER NOT NULL REFERENCES instances(id) ON DELETE CASCADE, rule_code TEXT NOT NULL, severity TEXT NOT NULL, category TEXT NOT NULL, description TEXT NOT NULL, recommended_action TEXT NOT NULL, evidence TEXT NOT NULL, evidence_key TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, resolved_at TEXT);
         CREATE TABLE IF NOT EXISTS conversation_aliases (instance_id INTEGER NOT NULL REFERENCES instances(id) ON DELETE CASCADE, remote_id TEXT NOT NULL, conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, PRIMARY KEY(instance_id,remote_id));
+        CREATE TABLE IF NOT EXISTS alert_context (
+            alert_id INTEGER PRIMARY KEY REFERENCES alerts(id) ON DELETE CASCADE,
+            diagnosis TEXT, deadline TEXT, waiting_since TEXT
+        );
+        CREATE TABLE IF NOT EXISTS alert_updates (
+            id INTEGER PRIMARY KEY, alert_id INTEGER NOT NULL REFERENCES alerts(id) ON DELETE CASCADE,
+            status TEXT NOT NULL, changed_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_alert_updates ON alert_updates(alert_id,id);
+        CREATE TRIGGER IF NOT EXISTS record_alert_transition AFTER UPDATE OF status ON alerts
+        WHEN NEW.status != OLD.status BEGIN
+            INSERT INTO alert_updates(alert_id,status,changed_at) VALUES(NEW.id,NEW.status,NEW.updated_at);
+        END;
+        CREATE TABLE IF NOT EXISTS operational_events (
+            id INTEGER PRIMARY KEY, source TEXT NOT NULL, scope TEXT NOT NULL,
+            started_at TEXT NOT NULL, recovered_at TEXT
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_operational_active ON operational_events(source,scope)
+            WHERE recovered_at IS NULL;
         CREATE INDEX IF NOT EXISTS idx_messages_conversation_time ON messages(conversation_id,timestamp DESC);
         CREATE INDEX IF NOT EXISTS idx_alerts_status ON alerts(status,severity);
         CREATE INDEX IF NOT EXISTS idx_alerts_lookup ON alerts(instance_id,conversation_id,rule_code,status);
@@ -28,3 +47,11 @@ def init_db():
 
 def settings(db):
     return dict(db.execute('SELECT key,value FROM settings').fetchall())
+
+def operational_state(db, source, scope, failed, stamp):
+    if failed:
+        db.execute('INSERT OR IGNORE INTO operational_events(source,scope,started_at) VALUES(?,?,?)',
+                   (source, str(scope), stamp))
+    else:
+        db.execute('UPDATE operational_events SET recovered_at=? WHERE source=? AND scope=? AND recovered_at IS NULL',
+                   (stamp, source, str(scope)))

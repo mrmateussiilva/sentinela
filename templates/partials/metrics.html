@@ -1,0 +1,4 @@
+<div id="metrics" {% if refresh %}hx-swap-oob="true"{% endif %}>
+{% for key,title,symbol in [('connected','WhatsApps conectados','smartphone'),('conversations','Conversas monitoradas','messages-square'),('opened','Pendências abertas','inbox'),('critical','Ocorrências críticas','circle-alert'),('resolved','Resolvidas hoje','circle-check')] %}
+<div class="metric">{{ icon(symbol) }}<span>{{ title }}</span><b class="{{ 'urgent' if key=='critical' and counts[key] }}">{{ counts[key] }}</b></div>
+{% endfor %}</div>

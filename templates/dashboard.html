@@ -1,39 +1,17 @@
 {% extends 'base.html' %}
-{% block title %}Monitoramento comercial · Sentinela{% endblock %}
+{% block title %}Visão geral · Sentinela{% endblock %}
 {% block content %}
-<h1>Monitoramento comercial</h1>
-<script defer src="/static/dashboard.js"></script>
-<div class="workspace">
-  <details class="filter-panel" open>
-    <summary>Filtros da fila</summary>
-    <form method="get">
-      <label>Vendedor
-        <select name="seller">
-          <option value="">Todos os vendedores</option>
-          {% for i in instances %}
-          <option value="{{ i.id }}" {% if request.query_params.get('seller') == i.id|string %}selected{% endif %}>{{ i.seller_name }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      {% for field,title,all_label,options in [
-        ('severity','Gravidade','Todas as gravidades',[('critical','Crítica'),('high','Alta'),('medium','Média')]),
-        ('status','Estado','Todos os estados',[('open','Aberta'),('following','Em acompanhamento'),('resolved','Resolvida'),('false_positive','Falso positivo')])
-      ] %}
-      <label>{{ title }}
-        <select name="{{ field }}">
-          <option value="">{{ all_label }}</option>
-          {% for value,label in options %}
-          <option value="{{ value }}" {% if request.query_params.get(field) == value %}selected{% endif %}>{{ label }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      {% endfor %}
-      <button class="primary">Aplicar filtros</button>
-      {% if request.query_params.get('seller') or request.query_params.get('severity') or request.query_params.get('status') %}<a href="/">Limpar filtros</a>{% endif %}
-    </form>
-  </details>
-  <div class="queue" hx-get="/dashboard/partial{{ '?' ~ request.url.query if request.url.query else '' }}" hx-trigger="every 30s" hx-swap="innerHTML">
-    {% include 'partials/dashboard_content.html' %}
-  </div>
+<h1>Visão geral</h1>
+{% include 'partials/metrics.html' %}
+<div class="board-heading"><h2>Quadro de ocorrências</h2></div>
+<form class="toolbar" method="get">
+  <label>Vendedor<select name="seller"><option value="">Todos</option>{% for i in instances %}<option value="{{ i.id }}" {% if request.query_params.get('seller') == i.id|string %}selected{% endif %}>{{ i.seller_name }}</option>{% endfor %}</select></label>
+  <label>Categoria<select name="category"><option value="">Todas</option>{% for key,name in categories.items() if key != 'disconnected' %}<option value="{{ key }}" {% if request.query_params.get('category') == key %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+  <label>Identificada em<select name="period">{% for key,name in [('','Qualquer período'),('1','Hoje'),('7','Últimos 7 dias'),('30','Últimos 30 dias')] %}<option value="{{ key }}" {% if request.query_params.get('period') == key %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+  <label>Cliente<input type="search" name="q" placeholder="Nome ou número" value="{{ request.query_params.get('q','') }}"></label>
+  <button>Filtrar</button>{% if request.url.query %}<a href="/">Limpar</a>{% endif %}
+</form>
+<div id="board" hx-get="/dashboard/partial{{ '?' ~ request.url.query if request.url.query else '' }}" hx-trigger="every 30s, boardChanged from:body" hx-sync="this:replace">
+  {% include 'partials/dashboard_content.html' %}
 </div>
 {% endblock %}

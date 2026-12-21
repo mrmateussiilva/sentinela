@@ -1,0 +1,7 @@
+{% extends 'base.html' %}
+{% from 'partials/labels.html' import badge %}
+{% block content %}<h1>Histórico</h1><section><h2>Ocorrências por última atualização</h2>
+<div class="table"><table><thead><tr><th>Ocorrência</th><th>Cliente ou conexão</th><th>Vendedor</th><th>Estado</th><th>Atualizada em</th></tr></thead><tbody>
+{% for a in alerts %}<tr><td><a href="/alerts/{{ a.id }}">{{ categories.get(a.category,a.category) }}</a></td><td>{{ a.contact_name or a.contact_phone or 'Conexão' }}</td><td>{{ a.seller_name }}</td><td>{{ badge(a.status) }}</td><td>{{ a.updated_at|localtime }}</td></tr>
+{% else %}<tr><td colspan="5">Nenhuma ocorrência registrada.</td></tr>{% endfor %}</tbody></table></div>
+<div class="filters">{% if page>1 %}<a href="?page={{ page-1 }}">Anterior</a>{% endif %}{% if more %}<a href="?page={{ page+1 }}">Próxima</a>{% endif %}</div></section>{% endblock %}

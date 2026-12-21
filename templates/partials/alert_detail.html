@@ -1,0 +1,18 @@
+{% from 'partials/labels.html' import badge %}
+<div class="alert-meta">{{ badge(alert.status) }} {{ badge(alert.severity) }}</div>
+<h2 class="client-title">{{ alert.contact_name or alert.contact_phone or ('Conexão' if alert.rule_code=='R006' else 'Cliente sem identificação') }}</h2>
+<p class="muted">{{ categories.get(alert.category,alert.category) }} · {{ alert.seller_name }}</p>
+{% if alert.contact_name and alert.contact_phone %}<p>{{ alert.contact_phone }}</p>{% endif %}
+<dl class="details"><dt>Identificação</dt><dd>{{ alert.created_at|localtime }}</dd><dt>Tempo de espera</dt><dd>{{ alert.wait }}</dd>
+{% if alert.deadline %}<dt>Prazo</dt><dd>{{ alert.deadline|brdate }}</dd>{% endif %}</dl>
+<h3>Motivo da ocorrência</h3><p>{{ alert.description }}</p>
+<h3>Diagnóstico da IA</h3><p>{{ alert.diagnosis or 'Sem diagnóstico de IA registrado para esta ocorrência.' }}</p>
+<h3>Ação recomendada</h3><p>{{ alert.recommended_action }}</p>
+<h3>Mensagens de evidência</h3>
+{% for m in messages %}<article class="message"><small>{{ 'Vendedor' if m.direction=='outbound' else 'Cliente' }} · {{ m.timestamp|localtime }}</small><p>{{ m.content or '[' ~ m.message_type ~ ']' }}</p></article>{% endfor %}
+{% if not messages or messages|length < alert.evidence_key.split(',')|length %}<blockquote>{{ alert.evidence or 'Sem evidência registrada.' }}</blockquote>{% endif %}
+<h3>Histórico de atualizações</h3><ol class="timeline"><li>Identificada <small>{{ alert.created_at|localtime }}</small></li>
+{% for event in updates %}<li>{{ badge(event.status) }} <small>{{ event.changed_at|localtime }}</small></li>{% else %}{% if alert.status!='open' %}<li>{{ badge(alert.status) }} <small>{{ (alert.resolved_at or alert.updated_at)|localtime }}</small></li>{% endif %}{% endfor %}
+{% if alert.updated_at!=alert.created_at %}<li>Última atualização <small>{{ alert.updated_at|localtime }}</small></li>{% endif %}</ol>
+<div class="detail-actions">{% for state,label in [('following','Colocar em acompanhamento'),('resolved','Marcar como resolvida'),('false_positive','Marcar como falso positivo')] if state!=alert.status %}
+<form method="post" action="/alerts/{{ alert.id }}/{{ state }}" {% if in_drawer %}hx-post="/alerts/{{ alert.id }}/{{ state }}" hx-target="#drawer-content"{% endif %}><button>{{ label }}</button></form>{% endfor %}</div>

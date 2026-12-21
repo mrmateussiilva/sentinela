@@ -1,0 +1,7 @@
+{% set health = sidebar_state(request) %}
+<div id="monitor-status" {% if refresh %}hx-swap-oob="true"{% endif %}>
+<a class="health" href="/connections" title="Monitoramento · {{ health.monitor_state }} · Última execução {{ health.last_run|localtime }}">
+{{ icon('activity') }}<span>Monitoramento<br><b>{{ health.monitor_state }}</b></span></a>
+<small>Última execução<br>{{ health.last_run|localtime }}</small>
+{% if health.health_count %}<a class="health-warning" href="/connections">{{ health.health_count }} em atenção</a>{% endif %}
+</div>

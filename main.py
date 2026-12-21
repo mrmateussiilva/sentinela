@@ -1,3 +1,4 @@
+from pathlib import Path
 import asyncio
 import logging
 import os
@@ -13,6 +14,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from pwdlib import PasswordHash
+import board
 import config, evolution, monitor
 from database import connect, init_db, settings
 from webhook import router
@@ -35,9 +37,22 @@ async def lifespan(app):
     if not config.ADMIN_PASSWORD or len(config.SECRET_KEY)<32 or len(config.WEBHOOK_SECRET)<24:
         raise RuntimeError('Configure ADMIN_PASSWORD, SECRET_KEY (mínimo 32 caracteres) e WEBHOOK_SECRET (mínimo 24 caracteres).')
     admin_hash=password_hash.hash(config.ADMIN_PASSWORD)
-    init_db(); schedule(); scheduler.start()
-    yield
-    scheduler.shutdown(wait=False)
+    init_db()
+    async def start_when_active():
+        if os.getenv('SENTINELA_SLOT'):
+            while not Path('/app/.active').exists():
+                await asyncio.sleep(1)
+        schedule()
+        scheduler.start()
+
+    activation = asyncio.create_task(start_when_active())
+    try:
+        yield
+    finally:
+        activation.cancel()
+        await asyncio.gather(activation, return_exceptions=True)
+        if scheduler.running:
+            scheduler.shutdown(wait=False)
 
 app=FastAPI(lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.mount('/static',StaticFiles(directory='static'),name='static')
@@ -52,6 +67,7 @@ def display_local_time(value):
     return datetime.fromisoformat(value).astimezone(ZoneInfo(config.TIMEZONE)).strftime('%d/%m/%Y %H:%M')
 
 templates.env.filters['localtime'] = display_local_time
+templates.env.filters['brdate'] = lambda value: datetime.fromisoformat(value).strftime('%d/%m/%Y')
 
 @app.middleware('http')
 async def protect(request, call_next):
@@ -71,7 +87,10 @@ app.add_middleware(SessionMiddleware,secret_key=config.SECRET_KEY or 'not-config
 @app.get('/health')
 def health():
     with connect() as db: db.execute('SELECT 1').fetchone()
-    return {'status':'ok'}
+    result = {'status':'ok'}
+    if slot := os.getenv('SENTINELA_SLOT'):
+        result.update(slot=slot, scheduler=scheduler.running)
+    return result
 
 @app.get('/login',response_class=HTMLResponse)
 def login_page(request:Request): return templates.TemplateResponse(request,'login.html',{'error':False})
@@ -83,41 +102,65 @@ def login(request:Request,username:str=Form(),password:str=Form()):
 @app.post('/logout')
 def logout(request:Request): request.session.clear(); return redirect('/login')
 
-def dashboard_data(request):
-    with connect() as db:
-        cfg=settings(db)
-        instances=db.execute('SELECT * FROM instances ORDER BY seller_name').fetchall()
-        counts=dict(db.execute("SELECT (SELECT count(*) FROM instances WHERE connection_status='connected') connected,(SELECT count(*) FROM instances WHERE connection_status!='connected') disconnected,(SELECT count(*) FROM conversations) conversations,(SELECT count(*) FROM alerts WHERE status IN ('open','following')) open,(SELECT count(*) FROM alerts WHERE status IN ('open','following') AND severity='critical') critical,(SELECT count(*) FROM alerts WHERE status='resolved') resolved").fetchone())
-        args=[]; clauses=[]
-        for field,column in [('seller','i.id'),('severity','a.severity'),('status','a.status')]:
-            value=request.query_params.get(field,'')
-            if value: clauses.append(column+'=?'); args.append(value)
-        where=' WHERE '+ ' AND '.join(clauses) if clauses else ''
-        alerts=db.execute("SELECT a.*,i.seller_name,c.contact_name,c.contact_phone FROM alerts a JOIN instances i ON i.id=a.instance_id LEFT JOIN conversations c ON c.id=a.conversation_id"+where+" ORDER BY CASE a.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 ELSE 2 END,a.created_at ASC LIMIT 200",args).fetchall()
-        grouped=db.execute("SELECT i.seller_name,count(a.id) total FROM instances i LEFT JOIN alerts a ON a.instance_id=i.id AND a.status IN ('open','following') GROUP BY i.id ORDER BY total DESC").fetchall()
-    return {'request':request,'cfg':cfg,'instances':instances,'counts':counts,'alerts':alerts,'grouped':grouped}
+app.state.scheduler = scheduler
+templates.env.globals.update(categories=board.CATEGORIES, sources=board.SOURCES, sidebar_state=board.sidebar_state)
+
 @app.get('/',response_class=HTMLResponse)
-def dashboard(request:Request): return templates.TemplateResponse(request,'dashboard.html',dashboard_data(request))
+def dashboard(request:Request):
+    return templates.TemplateResponse(request,'dashboard.html',board.dashboard_data(request))
+
 @app.get('/dashboard/partial',response_class=HTMLResponse)
-def dashboard_partial(request:Request): return templates.TemplateResponse(request,'partials/dashboard_content.html',dashboard_data(request))
+def dashboard_partial(request:Request):
+    return templates.TemplateResponse(request,'partials/dashboard_content.html',
+                                     dict(board.dashboard_data(request), refresh=True))
+
+@app.get('/history',response_class=HTMLResponse)
+def history(request:Request, page:int=1):
+    page = max(1, min(page, 100000000))
+    with connect() as db:
+        rows = db.execute(board.SELECT+' ORDER BY a.updated_at DESC,a.id DESC LIMIT 51 OFFSET ?',((page-1)*50,)).fetchall()
+    return templates.TemplateResponse(request,'history.html',{'alerts':rows[:50],'more':len(rows)>50,'page':page})
+
+def render_alert(request, alert_id, partial):
+    with connect() as db:
+        row=db.execute(board.SELECT+' WHERE a.id=?',(alert_id,)).fetchone()
+        if not row: raise HTTPException(404)
+        keys=row['evidence_key'].split(',')
+        messages=db.execute('SELECT * FROM messages WHERE conversation_id=? AND external_message_id IN ('+
+                            ','.join('?' for _ in keys)+') ORDER BY timestamp,id',(row['conversation_id'],*keys)).fetchall()
+        updates=db.execute('SELECT status,changed_at FROM alert_updates WHERE alert_id=? ORDER BY id',(alert_id,)).fetchall()
+    return templates.TemplateResponse(request,'partials/alert_detail.html' if partial else 'alert.html',
+        {'alert':board.presentation(row),'messages':messages,'updates':updates,'in_drawer':partial})
+
 @app.get('/alerts/{alert_id}',response_class=HTMLResponse)
 def alert_detail(request:Request,alert_id:int):
-    with connect() as db:
-        row=db.execute('SELECT a.*,i.seller_name,c.contact_name,c.contact_phone FROM alerts a JOIN instances i ON i.id=a.instance_id LEFT JOIN conversations c ON c.id=a.conversation_id WHERE a.id=?',(alert_id,)).fetchone()
-        if not row: raise HTTPException(404)
-        messages=db.execute('SELECT * FROM messages WHERE conversation_id=? ORDER BY timestamp DESC LIMIT 30',(row['conversation_id'],)).fetchall()
-    return templates.TemplateResponse(request,'alert.html',{'alert':row,'messages':reversed(messages)})
+    return render_alert(request,alert_id,request.headers.get('HX-Target')=='drawer-content')
+
 @app.post('/alerts/{alert_id}/{status}')
-def set_alert(alert_id:int,status:str):
+def set_alert(request:Request,alert_id:int,status:str):
     if status not in ('resolved','false_positive','following'): raise HTTPException(400)
+    stamp=timestamp()
     with connect() as db:
-        db.execute('UPDATE alerts SET status=?,updated_at=?,resolved_at=? WHERE id=?',(status,timestamp(),timestamp() if status!='following' else None,alert_id))
+        if not db.execute('SELECT id FROM alerts WHERE id=?',(alert_id,)).fetchone(): raise HTTPException(404)
+        db.execute('UPDATE alerts SET status=?,updated_at=?,resolved_at=? WHERE id=? AND status!=?',
+                   (status,stamp,stamp if status!='following' else None,alert_id,status))
+    if request.headers.get('HX-Request'):
+        response = (render_alert(request,alert_id,True) if request.headers.get('HX-Target')=='drawer-content'
+                    else HTMLResponse('',status_code=204))
+        response.headers['HX-Trigger']='boardChanged'
+        return response
     return redirect('/')
 
 @app.get('/connections',response_class=HTMLResponse)
 def connections(request:Request):
-    with connect() as db: instances=db.execute('SELECT * FROM instances ORDER BY created_at DESC').fetchall()
-    return templates.TemplateResponse(request,'connections.html',{'instances':instances,'error':request.query_params.get('error'),'qr':None})
+    with connect() as db:
+        instances=db.execute('SELECT * FROM instances ORDER BY created_at DESC').fetchall()
+        events=db.execute("""SELECT e.*,i.seller_name FROM operational_events e
+            LEFT JOIN conversations c ON e.source='conversation' AND c.id=e.scope
+            LEFT JOIN instances i ON i.id=CASE WHEN e.source='conversation' THEN c.instance_id ELSE e.scope END
+            ORDER BY recovered_at IS NOT NULL,started_at DESC""").fetchall()
+        outages=db.execute(board.SELECT+" WHERE a.rule_code='R006' ORDER BY a.updated_at DESC").fetchall()
+    return templates.TemplateResponse(request,'connections.html',{'instances':instances,'events':events,'outages':outages,'error':request.query_params.get('error')})
 @app.post('/connections')
 async def create_connection(seller_name:str=Form()):
     seller_name=seller_name.strip()

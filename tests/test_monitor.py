@@ -26,7 +26,7 @@ def test_dedup_and_groups(tmp_path,monkeypatch):
 
 def test_business_hours():
     cfg={'business_days':'0,1,2,3,4','business_start':'08:00','business_end':'17:00'}
-    assert monitor.business_minutes(datetime.fromisoformat('2026-01-02T19:30:00+00:00'),datetime.fromisoformat('2026-01-05T12:30:00+00:00'),cfg)==60
+    assert monitor.business_minutes(datetime.fromisoformat('2026-01-02T19:30:00+00:00'),datetime.fromisoformat('2026-01-05T11:30:00+00:00'),cfg)==60
 
 def test_terminal():
     assert monitor.terminal('Obrigado!')

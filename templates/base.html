@@ -1,10 +1,14 @@
-<!doctype html>
-<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+{% from 'partials/icons.html' import icon %}
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{% block title %}Sentinela{% endblock %}</title>
-<link rel="stylesheet" href="/static/style.css"><script src="https://unpkg.com/htmx.org@2.0.4" defer></script></head>
-<body><a class="skip" href="#principal">Ir para o conteúdo</a>
-<header><a class="brand" href="/"><i aria-hidden="true"></i>SENTINELA</a>
-<nav aria-label="Principal">{% for href,label in [('/','Painel'),('/connections','Conexões'),('/settings','Configurações')] %}
-<a href="{{href}}" {% if request.url.path == href or (href != '/' and request.url.path.startswith(href ~ '/')) or (href == '/' and request.url.path.startswith('/alerts/')) %}aria-current="page"{% endif %}>{{label}}</a>{% endfor %}</nav>
-<form method="post" action="/logout"><button>Sair</button></form></header>
-<main id="principal">{% block content %}{% endblock %}</main></body></html>
+<link rel="stylesheet" href="/static/style.css"><script src="/static/vendor/htmx.min.js" defer></script>
+<script src="/static/dashboard.js" defer></script></head>
+<body class="shell"><a class="skip" href="#principal">Ir para o conteúdo</a>
+<aside class="sidebar"><a class="brand" href="/" aria-label="Sentinela">{{ icon('radar') }}<span>SENTINELA</span></a>
+<nav aria-label="Principal">{% for href,label,symbol in [('/','Visão geral','panels-top-left'),('/connections','Conexões','cable'),('/history','Histórico','history'),('/settings','Configurações','settings')] %}
+<a href="{{ href }}" title="{{ label }}" aria-label="{{ label }}" {% if request.url.path == href or (href != '/' and request.url.path.startswith(href ~ '/')) %}aria-current="page"{% endif %}>{{ icon(symbol) }}<span>{{ label }}</span></a>{% endfor %}</nav>
+<div class="sidebar-bottom">{% include 'partials/monitor_status.html' %}
+<form method="post" action="/logout"><button aria-label="Sair" title="Sair">{{ icon('log-out') }}<span>Sair</span></button></form></div></aside>
+<main id="principal">{% block content %}{% endblock %}</main>
+<dialog id="drawer" aria-label="Detalhes da ocorrência"><form method="dialog"><button aria-label="Fechar detalhes">{{ icon('x') }}</button></form><div id="drawer-content"></div></dialog>
+<p id="feedback" role="alert" hidden></p></body></html>
