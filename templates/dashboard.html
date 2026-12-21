@@ -1,17 +1,18 @@
 {% extends 'base.html' %}
 {% block title %}Visão geral · Sentinela{% endblock %}
 {% block content %}
-<h1>Visão geral</h1>
+<header class="page-heading"><div><h1>Visão geral</h1><p>Acompanhe as pendências comerciais por prioridade e estado.</p></div></header>
 {% include 'partials/metrics.html' %}
 <div class="board-heading"><h2>Quadro de ocorrências</h2></div>
+<details class="board-filters" open><summary>Filtros do quadro</summary>
 <form class="toolbar" method="get">
   <label>Vendedor<select name="seller"><option value="">Todos</option>{% for i in instances %}<option value="{{ i.id }}" {% if request.query_params.get('seller') == i.id|string %}selected{% endif %}>{{ i.seller_name }}</option>{% endfor %}</select></label>
   <label>Categoria<select name="category"><option value="">Todas</option>{% for key,name in categories.items() if key != 'disconnected' %}<option value="{{ key }}" {% if request.query_params.get('category') == key %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
-  <label>Identificada em<select name="period">{% for key,name in [('','Qualquer período'),('1','Hoje'),('7','Últimos 7 dias'),('30','Últimos 30 dias')] %}<option value="{{ key }}" {% if request.query_params.get('period') == key %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+  <label>Identificada em<select name="period">{% for key,name in [('','Todo o período'),('1','Hoje'),('7','Últimos 7 dias'),('30','Últimos 30 dias')] %}<option value="{{ key }}" {% if request.query_params.get('period') == key %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
   <label>Cliente<input type="search" name="q" placeholder="Nome ou número" value="{{ request.query_params.get('q','') }}"></label>
   <button>Filtrar</button>{% if request.url.query %}<a href="/">Limpar</a>{% endif %}
-</form>
-<div id="board" hx-get="/dashboard/partial{{ '?' ~ request.url.query if request.url.query else '' }}" hx-trigger="every 30s, boardChanged from:body" hx-sync="this:replace">
+</form></details>
+<div id="board" role="region" aria-label="Quadro de ocorrências" tabindex="0" hx-get="/dashboard/partial{{ '?' ~ request.url.query if request.url.query else '' }}" hx-trigger="every 30s, boardChanged from:body" hx-sync="this:replace">
   {% include 'partials/dashboard_content.html' %}
 </div>
 {% endblock %}

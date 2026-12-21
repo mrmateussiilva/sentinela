@@ -1,5 +1,41 @@
-{% extends 'base.html' %}{% block content %}{% from 'partials/labels.html' import badge %}<h1>Conexões</h1><p class="muted">Números corporativos monitorados</p>{% if error %}<p class="error">{{error}}</p>{% endif %}<section><h2>Adicionar vendedor</h2><form method="post" class="filters"><input aria-label="Nome do vendedor" name="seller_name" placeholder="Nome do vendedor" required maxlength="100"><button>Criar conexão</button></form></section><section><div class="table"><table><tr><th>Vendedor</th><th>Instância</th><th>Número</th><th>Estado</th><th>Última atividade</th><th>Ações</th></tr>{% for i in instances %}<tr><td>{{i.seller_name}}</td><td>{{i.instance_name}}</td><td>{{i.phone_number or '—'}}</td><td>{{badge(i.connection_status)}}{% if not i.monitoring_enabled %}<small> · Pausado</small>{% endif %}</td><td>{{i.last_activity_at|localtime}}</td><td><a href="/connections/{{i.id}}/connect">QR Code</a><form method="post" action="/connections/{{i.id}}/reconnect"><button>Reconectar</button></form><form method="post" action="/connections/{{i.id}}/toggle"><button>{{'Pausar' if i.monitoring_enabled else 'Ativar'}}</button></form><form method="post" action="/connections/{{i.id}}/delete" onsubmit="return confirm('Remover esta conexão e seus dados?')"><button>Remover</button></form></td></tr>{% else %}<tr><td colspan="6">Nenhuma conexão cadastrada.</td></tr>{% endfor %}</table></div></section><section><h2>Saúde operacional</h2>
-{% for e in events %}<article class="message"><strong>{{ sources.get(e.source,e.source) }}</strong> {{ badge('resolved' if e.recovered_at else 'error') }}
-<p>{{ e.seller_name or 'Monitoramento' }} · {{ e.started_at|localtime }}{% if e.recovered_at %} · Recuperação em {{ e.recovered_at|localtime }}{% endif %}</p></article>{% endfor %}
-{% for a in outages %}<article class="message"><a href="/alerts/{{ a.id }}">{{ a.seller_name }} · Desconexão do WhatsApp</a> {{ badge(a.status) }} <small>{{ a.created_at|localtime }}</small></article>{% endfor %}
-{% if not events and not outages %}<p class="muted">Nenhum incidente operacional registrado.</p>{% endif %}</section>{% endblock %}
+{% extends 'base.html' %}
+{% from 'partials/labels.html' import badge %}
+{% macro number(value) -%}
+  {%- set n = (value or '')|replace('+','') -%}
+  {%- if n.isdigit() and n.startswith('55') and n|length in [12,13] -%}
+    +55 ({{ n[2:4] }}) {{ n[4:-4] }}-{{ n[-4:] }}
+  {%- else -%}{{ value or '—' }}{%- endif -%}
+{%- endmacro %}
+{% block title %}Conexões · Sentinela{% endblock %}
+{% block content %}
+<header class="page-heading"><div><h1>Conexões</h1><p>Gerencie os números de WhatsApp monitorados e consulte a saúde da operação.</p></div>
+<button class="primary" data-dialog="new-connection">{{ icon('plus') }} Nova conexão</button></header>
+{% if error %}<p role="alert" class="error">{{ error }}</p>{% endif %}
+<div class="connection-list"><table><thead><tr><th>Vendedor</th><th>WhatsApp</th><th>Estado</th><th>Última atividade</th><th>Ações</th></tr></thead><tbody>
+{% for i in instances %}
+<tr><td data-label="Vendedor"><strong>{{ i.seller_name }}</strong></td><td data-label="WhatsApp">{{ number(i.phone_number) }}</td>
+<td data-label="Estado">{{ badge(i.connection_status) }}{% if not i.monitoring_enabled %} <small>Pausado</small>{% endif %}</td>
+<td data-label="Última atividade">{{ i.last_activity_at|localtime }}</td>
+<td class="row-actions"><button popovertarget="actions-{{ i.id }}" aria-label="Ações de {{ i.seller_name }}">{{ icon('ellipsis') }}</button>
+<div popover class="action-menu" id="actions-{{ i.id }}">
+<a href="/connections/{{ i.id }}/connect" hx-get="/connections/{{ i.id }}/connect" hx-target="#qr-body" hx-select="#qr-fragment">QR Code</a>
+<form method="post" action="/connections/{{ i.id }}/reconnect" hx-post="/connections/{{ i.id }}/reconnect" hx-target="#qr-body" hx-select="#qr-fragment"><button>Reconectar</button></form>
+<form method="post" action="/connections/{{ i.id }}/toggle"><button>{{ 'Pausar' if i.monitoring_enabled else 'Ativar' }}</button></form>
+<form method="post" action="/connections/{{ i.id }}/delete" onsubmit="return confirm('Remover esta conexão e seus dados?')"><button class="error">Remover</button></form>
+</div></td></tr>
+{% else %}<tr><td colspan="5">Nenhuma conexão cadastrada.</td></tr>{% endfor %}
+</tbody></table></div>
+<section class="incidents"><h2>Saúde operacional</h2>
+{% set log = namespace(items=[]) %}
+{% for e in events %}{% set _ = log.items.append((e.started_at, sources.get(e.source,e.source), e.seller_name or 'Monitoramento', 'error', '')) %}
+{% if e.recovered_at %}{% set _ = log.items.append((e.recovered_at, sources.get(e.source,e.source), e.seller_name or 'Monitoramento', 'resolved', '')) %}{% endif %}{% endfor %}
+{% for a in outages %}{% set _ = log.items.append((a.created_at, 'Desconexão do WhatsApp', a.seller_name, 'disconnected', '/alerts/' ~ a.id)) %}
+{% if a.resolved_at %}{% set _ = log.items.append((a.resolved_at, 'Desconexão do WhatsApp', a.seller_name, a.status, '/alerts/' ~ a.id)) %}{% endif %}{% endfor %}
+{% if log.items %}<ol>{% for stamp,title,seller,state,href in log.items|sort(attribute=0,reverse=true) %}
+<li><time>{{ stamp|localtime }}</time><div>{% if href %}<a href="{{ href }}">{{ title }}</a>{% else %}{{ title }}{% endif %}<small>{{ seller }}</small></div>{{ badge(state) }}</li>
+{% endfor %}</ol>{% else %}<p class="muted">Nenhum incidente operacional registrado.</p>{% endif %}</section>
+<dialog class="modal" id="new-connection" aria-labelledby="new-title"><form method="dialog"><button aria-label="Fechar">{{ icon('x') }}</button></form>
+<h2 id="new-title">Nova conexão</h2>
+<form method="post" action="/connections" hx-post="/connections" hx-target="#qr-body" hx-select="#qr-fragment"><label>Nome do vendedor<input name="seller_name" required maxlength="100"></label><button class="primary">Criar conexão</button></form></dialog>
+<dialog class="modal" id="qr-dialog" aria-label="Conexão por QR Code"><form method="dialog"><button aria-label="Fechar">{{ icon('x') }}</button></form><div id="qr-body"></div></dialog>
+{% endblock %}
