@@ -6,7 +6,7 @@
 <body class="shell"><a class="skip" href="#principal">Ir para o conteúdo</a>
 <aside class="sidebar" id="sidebar"><div class="sidebar-head"><a class="brand" href="/" aria-label="Sentinela">{{ icon('radar') }}<span>SENTINELA</span></a>
 <button type="button" class="rail-toggle" aria-controls="sidebar" aria-label="Recolher navegação">{{ icon('panel-left-close') }}</button></div>
-<nav aria-label="Principal">{% for href,label,symbol in [('/','Visão geral','panels-top-left'),('/connections','Conexões','cable'),('/history','Histórico','history'),('/settings','Configurações','settings')] %}
+<nav aria-label="Principal">{% for href,label,symbol in [('/','Visão geral','panels-top-left'),('/conversations','Conversas','messages-square'),('/connections','Conexões','cable'),('/history','Histórico','history'),('/settings','Configurações','settings')] %}
 <a href="{{ href }}" title="{{ label }}" aria-label="{{ label }}" {% if request.url.path == href or (href != '/' and request.url.path.startswith(href ~ '/')) %}aria-current="page"{% endif %}>{{ icon(symbol) }}<span>{{ label }}</span></a>{% endfor %}</nav>
 <div class="sidebar-bottom">{% include 'partials/monitor_status.html' %}
 <form method="post" action="/logout"><button aria-label="Sair" title="Sair">{{ icon('log-out') }}<span>Sair</span></button></form></div></aside>

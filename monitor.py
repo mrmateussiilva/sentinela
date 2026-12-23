@@ -4,7 +4,7 @@ import re
 from datetime import datetime, timedelta, timezone, time
 from zoneinfo import ZoneInfo
 import config, evolution
-from analyzer import classify
+from analyzer import classify, local_analysis
 from database import connect, settings, operational_state
 
 log = logging.getLogger('sentinela')
@@ -89,10 +89,13 @@ async def analyze_conversation(db, conv, cfg):
     if first and business_minutes(datetime.fromisoformat(first['timestamp']),now(),cfg) >= int(cfg['response_timeout_minutes']):
         alert(db,conv['instance_id'],conv['id'],'R001','medium','awaiting_response','Cliente aguardando resposta no horário comercial.','Retornar ao cliente.',content or '[Mídia recebida]',latest['external_message_id'], waiting_since=first['timestamp'])
     elif not waiting: resolve_rule(db,conv['id'],'R001')
-    if cfg['rule_R002']=='1' and waiting and re.search(r'\b(paguei|pagamento (?:feito|realizado|efetuado)|(?:fiz|enviei|realizei) (?:o )?(?:pix|pagamento|transferência)|comprovante)\b',content,re.I):
-        alert(db,conv['instance_id'],conv['id'],'R002','high','payment_pending','Cliente informou pagamento e aguarda retorno.','Verificar o pagamento e retornar ao cliente.',content,latest['external_message_id'])
+    local = local_analysis(messages)
+    if cfg['rule_R002']=='1' and local['category']=='payment_pending':
+        evidence = next(m for m in messages if m['external_message_id']==local['evidence_message_ids'][0])
+        alert(db,conv['instance_id'],conv['id'],'R002','high','payment_pending',local['summary'],
+              local['expected_action'],evidence['content'],evidence['external_message_id'])
     elif not waiting: resolve_rule(db,conv['id'],'R002')
-    if changed:
+    if changed or not conv['analysis_state']:
         source=[{'id':m['external_message_id'],'direction':m['direction'],'text':m['content'] or '[mídia]','timestamp':m['timestamp']} for m in messages]
         db.commit()  # Release SQLite's writer lock while the provider is running.
         result=await classify(source)
@@ -110,7 +113,7 @@ async def analyze_conversation(db, conv, cfg):
             if not result.pending and result.status in ('closed','awaiting_customer'):
                 for code in ('R003','R004','R005','R007'): resolve_rule(db,conv['id'],code)
             state=result.model_dump_json()
-        else: state=conv['analysis_state']
+        else: state=json.dumps(local, ensure_ascii=False)
         db.execute('UPDATE conversations SET last_analysis_at=?,analysis_state=? WHERE id=?',(now().isoformat(),state,conv['id']))
 
 async def check_conversation(conversation_id):

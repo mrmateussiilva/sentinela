@@ -110,3 +110,30 @@ def test_history_keeps_search_and_status_when_paging(tmp_path, monkeypatch):
     assert not second.context['more']
     empty = main.history(request, q='Outro', status='open')
     assert 'Nenhum resultado' in empty.body.decode()
+
+
+def test_conversation_overview_tracks_payment_and_reply(tmp_path, monkeypatch):
+    from starlette.requests import Request
+    import main
+
+    db = fixture(tmp_path, monkeypatch)
+    monkeypatch.setattr(config, 'LLM_API_KEY', '')
+    request = Request({'type': 'http', 'path': '/conversations', 'query_string': b'',
+                       'scheme': 'http', 'headers': [], 'app': main.app})
+
+    def analyze():
+        conv = db.execute('SELECT * FROM conversations').fetchone()
+        asyncio.run(monitor.analyze_conversation(db, conv, database.settings(db)))
+        db.commit()
+
+    assert ingest(db, payload('Já paguei', 'pagamento'))
+    assert ingest(db, payload('Tem novidade?', 'retorno'))
+    analyze()
+    html = main.conversation_detail(request, 1).body.decode()
+    assert 'Conferir o pagamento' in html and html.count('Evidência da análise') == 2
+    assert 'Regras locais' in html
+    assert 'Vendedor deve retornar' in main.conversations(request, q='Vendedor').body.decode()
+    assert ingest(db, payload('Você recebeu o pedido?', 'resposta', True))
+    analyze()
+    assert 'Aguardando cliente' in main.conversations(request).body.decode()
+    assert db.execute("SELECT status FROM alerts WHERE rule_code='R002'").fetchone()[0] == 'resolved'

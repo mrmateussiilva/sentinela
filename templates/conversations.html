@@ -1,0 +1,22 @@
+{% extends 'base.html' %}
+{% block title %}Conversas · Sentinela{% endblock %}
+{% block content %}
+<header class="page-heading"><div><h1>Conversas</h1><p>Acompanhe os atendimentos por ordem de última mensagem.</p></div></header>
+<section>
+<form class="toolbar" method="get"><label>Cliente ou vendedor<input type="search" name="q" value="{{ q }}" placeholder="Nome ou telefone"></label>
+<button class="primary">Buscar</button>{% if q %}<a href="/conversations">Limpar busca</a>{% endif %}</form>
+{% if rows %}
+<div class="table conversation-list"><table aria-label="Conversas"><thead><tr><th>Cliente</th><th>Vendedor</th><th>Situação</th><th>Última mensagem</th></tr></thead><tbody>
+{% for c in rows %}
+<tr><td><a href="/conversations/{{ c.id }}">{{ c.contact_name or c.contact_phone or c.remote_id }}</a></td>
+<td data-label="Vendedor">{{ c.seller_name }}</td><td>{{ statuses[c.analysis.status] if c.analysis else ('Aguardando análise' if c.monitoring_enabled else 'Monitoramento pausado') }}
+{% if c.analysis %}<small class="conversation-preview">{{ c.analysis.summary }}</small>{% endif %}</td>
+<td data-label="Última mensagem">{{ c.last_message_at|localtime }}</td></tr>
+{% endfor %}</tbody></table></div>
+{% else %}<div class="empty"><h2>{{ 'Nenhuma conversa encontrada' if q or page > 1 else 'Nenhuma conversa recebida' }}</h2>
+{% if not q and page == 1 %}<a href="/connections">Ver conexões do WhatsApp</a>{% endif %}</div>{% endif %}
+{% if page > 1 or more %}<nav class="history-pages" aria-label="Páginas de conversas"><span>Página {{ page }}</span>
+{% if page > 1 %}<a href="?{{ {'q':q,'page':page-1}|urlencode }}">Anterior</a>{% endif %}
+{% if more %}<a href="?{{ {'q':q,'page':page+1}|urlencode }}">Próxima</a>{% endif %}</nav>{% endif %}
+</section>
+{% endblock %}

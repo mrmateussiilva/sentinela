@@ -1,5 +1,6 @@
 from pathlib import Path
 import asyncio
+import json
 import logging
 import os
 import secrets
@@ -113,6 +114,58 @@ def dashboard(request:Request):
 def dashboard_partial(request:Request):
     return templates.TemplateResponse(request,'partials/dashboard_content.html',
                                      dict(board.dashboard_data(request), refresh=True))
+
+CONVERSATION_STATUS = {
+    'awaiting_seller': 'Vendedor deve retornar', 'awaiting_customer': 'Aguardando cliente',
+    'closed': 'Conversa encerrada', 'unknown': 'Requer leitura',
+}
+
+
+def conversation_view(row):
+    item = dict(row)
+    item['analysis'] = None
+    if item['last_analysis_at'] and item['updated_at'] <= item['last_analysis_at']:
+        try:
+            analysis = json.loads(item['analysis_state'] or 'null')
+        except ValueError:
+            analysis = None
+        if isinstance(analysis, dict) and analysis.get('status') in CONVERSATION_STATUS:
+            item['analysis'] = analysis
+    return item
+
+
+@app.get('/conversations', response_class=HTMLResponse)
+def conversations(request: Request, q: str = '', page: int = 1):
+    page = max(1, min(page, 100000000))
+    term = q.strip()
+    with connect() as db:
+        rows = db.execute("""SELECT c.*, i.seller_name, i.monitoring_enabled FROM conversations c
+            JOIN instances i ON i.id=c.instance_id
+            WHERE instr(lower(coalesce(c.contact_name,'')),lower(?)) > 0
+                OR instr(coalesce(c.contact_phone,''),?) > 0 OR instr(lower(i.seller_name),lower(?)) > 0
+            ORDER BY c.last_message_at DESC,c.id DESC LIMIT 51 OFFSET ?""",
+            (term, term, term, (page-1)*50)).fetchall()
+    return templates.TemplateResponse(request, 'conversations.html', {
+        'rows': [conversation_view(row) for row in rows[:50]], 'statuses': CONVERSATION_STATUS,
+        'page': page, 'more': len(rows)>50, 'q': term,
+    })
+
+
+@app.get('/conversations/{ident}', response_class=HTMLResponse)
+def conversation_detail(request: Request, ident: int, page: int = 1):
+    page = max(1, min(page, 100000000))
+    with connect() as db:
+        row = db.execute("""SELECT c.*,i.seller_name,i.monitoring_enabled FROM conversations c
+            JOIN instances i ON i.id=c.instance_id WHERE c.id=?""", (ident,)).fetchone()
+        if not row:
+            raise HTTPException(404)
+        rows = db.execute("""SELECT * FROM messages WHERE conversation_id=?
+            ORDER BY timestamp DESC,id DESC LIMIT 51 OFFSET ?""", (ident, (page-1)*50)).fetchall()
+    return templates.TemplateResponse(request, 'conversation.html', {
+        'c': conversation_view(row), 'messages': reversed(rows[:50]), 'statuses': CONVERSATION_STATUS,
+        'page': page, 'more': len(rows)>50,
+    })
+
 
 @app.get('/history',response_class=HTMLResponse)
 def history(request: Request, page: int = 1, q: str = '', status: str = ''):

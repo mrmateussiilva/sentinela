@@ -1,0 +1,19 @@
+{% extends 'base.html' %}
+{% block title %}Conversa · Sentinela{% endblock %}
+{% block content %}
+<a href="/conversations">← Conversas</a>
+<header class="page-heading"><div><h1>{{ c.contact_name or c.contact_phone or c.remote_id }}</h1><p>{{ c.seller_name }}{% if c.contact_name and c.contact_phone %} · {{ c.contact_phone }}{% endif %}</p></div></header>
+<section><h2>Análise da conversa</h2>
+{% if c.analysis %}<strong>{{ statuses[c.analysis.status] }}</strong><p>{{ c.analysis.summary }}</p>
+<p><b>Próximo passo</b> · {{ c.analysis.expected_action }}</p>
+<small>{{ 'Regras locais' if c.analysis.source == 'local' else 'Análise por IA' }} · {{ c.last_analysis_at|localtime }}</small>
+{% else %}<p>{{ 'Aguardando análise das mensagens.' if c.monitoring_enabled else 'Monitoramento pausado.' }}</p>{% endif %}
+</section>
+<section><h2>Mensagens</h2>
+{% for m in messages %}<article class="message conversation-message {{ m.direction }}"><small>{{ c.seller_name if m.direction=='outbound' else 'Cliente' }} · {{ m.timestamp|localtime }}
+{% if c.analysis and m.external_message_id in c.analysis.evidence_message_ids %} · Evidência da análise{% endif %}</small><p>{{ m.content or '[' ~ m.message_type ~ ']' }}</p></article>
+{% else %}<p>Nenhuma mensagem disponível nesta página.</p>{% endfor %}
+{% if more or page > 1 %}<nav class="history-pages" aria-label="Histórico da conversa">{% if more %}<a href="?page={{ page+1 }}">Mais antigas</a>{% endif %}
+{% if page > 1 %}<a href="?page={{ page-1 }}">Mais recentes</a>{% endif %}</nav>{% endif %}
+</section>
+{% endblock %}
