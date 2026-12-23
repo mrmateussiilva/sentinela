@@ -41,6 +41,20 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_messages_conversation_time ON messages(conversation_id,timestamp DESC);
         CREATE INDEX IF NOT EXISTS idx_alerts_status ON alerts(status,severity);
         CREATE INDEX IF NOT EXISTS idx_alerts_lookup ON alerts(instance_id,conversation_id,rule_code,status);
+        CREATE TABLE IF NOT EXISTS ai_requests (
+            id INTEGER PRIMARY KEY, day TEXT NOT NULL, provider TEXT NOT NULL, status TEXT NOT NULL,
+            input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
+            neurons REAL NOT NULL, retry_at REAL NOT NULL DEFAULT 0, json_mode INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS ai_requests_day ON ai_requests(day);
+        CREATE INDEX IF NOT EXISTS ai_requests_provider ON ai_requests(provider,id);
+        CREATE TABLE IF NOT EXISTS ai_cache (
+            digest TEXT PRIMARY KEY, result TEXT, lease_until REAL NOT NULL, owner INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS ai_pending (
+            conversation_id INTEGER PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+            digest TEXT NOT NULL, context TEXT NOT NULL, aliases TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         ''')
         db.executemany('INSERT OR IGNORE INTO settings VALUES (?,?)', config.DEFAULTS.items())

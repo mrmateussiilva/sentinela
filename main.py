@@ -15,6 +15,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from pwdlib import PasswordHash
+import inference
 import board
 import config, evolution, monitor
 from database import connect, init_db, settings
@@ -298,8 +299,18 @@ async def delete(ident:int):
     return redirect('/connections')
 @app.get('/settings',response_class=HTMLResponse)
 def settings_page(request:Request):
-    with connect() as db: cfg=settings(db)
-    return templates.TemplateResponse(request,'settings.html',{'cfg':cfg,'error':request.query_params.get('error')})
+    with connect() as db:
+        cfg = settings(db)
+        ai = inference.dashboard(db)
+    return templates.TemplateResponse(request,'settings.html',{'cfg':cfg,'ai':ai,
+        'probe':inference.LABELS.get(request.query_params.get('probe')), 'error':request.query_params.get('error')})
+
+@app.post('/settings/ai/test')
+async def test_ai_connection():
+    items = [dict(id='1',direction='inbound',text='Ainda aguardo a proposta prometida.')]
+    with connect() as db:
+        _, status = await inference.infer(db, items)
+    return redirect('/settings?'+urlencode({'probe':status}))
 @app.post('/settings')
 async def save_settings(request:Request):
     form=await request.form()

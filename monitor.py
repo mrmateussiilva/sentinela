@@ -4,7 +4,8 @@ import re
 from datetime import datetime, timedelta, timezone, time
 from zoneinfo import ZoneInfo
 import config, evolution
-from analyzer import classify, local_analysis
+import inference
+from analyzer import local_analysis
 from database import connect, settings, operational_state
 
 log = logging.getLogger('sentinela')
@@ -27,7 +28,12 @@ def business_minutes(start, end, cfg):
 
 def alert(db, instance_id, conv_id, code, severity, category, description, action, evidence, key, diagnosis=None, deadline=None, waiting_since=None):
     current = now().isoformat()
-    existing = db.execute("SELECT * FROM alerts WHERE instance_id=? AND conversation_id IS ? AND rule_code=? ORDER BY id DESC LIMIT 1",(instance_id,conv_id,code)).fetchone()
+    query = "SELECT * FROM alerts WHERE instance_id=? AND conversation_id IS ? AND rule_code=?"
+    params = [instance_id, conv_id, code]
+    if code in ('R003','R004','R005'):
+        query += ' AND evidence_key=?'
+        params.append(key)
+    existing = db.execute(query+' ORDER BY id DESC LIMIT 1', params).fetchone()
     if existing:
         if existing['status'] in ('open','following'):
             db.execute('UPDATE alerts SET severity=?,description=?,recommended_action=?,evidence=?,evidence_key=?,updated_at=? WHERE id=?',(severity,description,action,evidence,key,current,existing['id']))
@@ -38,7 +44,9 @@ def alert(db, instance_id, conv_id, code, severity, category, description, actio
             existing = None
     if not existing:
         alert_id = db.execute('INSERT INTO alerts(instance_id,conversation_id,rule_code,severity,category,description,recommended_action,evidence,evidence_key,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(instance_id,conv_id,code,severity,category,description,action,evidence,key,current,current)).lastrowid
-    db.execute('INSERT OR REPLACE INTO alert_context VALUES(?,?,?,?)',
+    db.execute('''INSERT INTO alert_context VALUES(?,?,?,?) ON CONFLICT(alert_id) DO UPDATE SET
+               diagnosis=excluded.diagnosis,deadline=coalesce(excluded.deadline,alert_context.deadline),
+               waiting_since=excluded.waiting_since''',
                (alert_id, diagnosis, deadline, waiting_since))
 
 
@@ -80,7 +88,15 @@ def record_connection(db, instance_id, state, phone=None):
 
 async def analyze_conversation(db, conv, cfg):
     rows = db.execute('SELECT * FROM messages WHERE conversation_id=? ORDER BY timestamp DESC,id DESC LIMIT ?',(conv['id'],int(cfg['message_limit']))).fetchall()
-    if not rows: return
+    today = now().astimezone(ZoneInfo(config.TIMEZONE)).date()
+    # Commitments survive subsequent acknowledgements and the context window.
+    db.execute("""UPDATE alerts SET severity='critical',updated_at=? WHERE conversation_id=?
+        AND rule_code IN ('R003','R004','R005') AND status IN ('open','following')
+        AND severity!='critical' AND id IN (SELECT alert_id FROM alert_context WHERE deadline < ?)""",
+        (now().isoformat(),conv['id'],str(today)))
+    if not rows:
+        db.execute('DELETE FROM ai_pending WHERE conversation_id=?', (conv['id'],))
+        return
     messages = list(reversed(rows)); latest=messages[-1]
     changed = not conv['last_analysis_at'] or conv['updated_at'] > conv['last_analysis_at']
     content = latest['content'] or ''
@@ -95,30 +111,85 @@ async def analyze_conversation(db, conv, cfg):
         alert(db,conv['instance_id'],conv['id'],'R002','high','payment_pending',local['summary'],
               local['expected_action'],evidence['content'],evidence['external_message_id'])
     elif not waiting: resolve_rule(db,conv['id'],'R002')
-    if changed or not conv['analysis_state']:
-        source=[{'id':m['external_message_id'],'direction':m['direction'],'text':m['content'] or '[mídia]','timestamp':m['timestamp']} for m in messages]
-        db.commit()  # Release SQLite's writer lock while the provider is running.
-        result=await classify(source)
+    if changed and cfg['rule_R004']=='1':
+        for m in messages:
+            if m['direction'] != 'outbound' or (conv['last_analysis_at'] and m['created_at'] <= conv['last_analysis_at']):
+                continue
+            promise = local_analysis([m])
+            if promise['category']=='commitment_pending':
+                deadline = promised_date(m)
+                severity = 'critical' if deadline and deadline < str(today) else 'high'
+                alert(db,conv['instance_id'],conv['id'],'R004',severity,promise['category'],
+                      promise['summary'],promise['expected_action'],m['content'],m['external_message_id'],
+                      deadline=deadline)
+    pending = db.execute('SELECT * FROM ai_pending WHERE conversation_id=?',(conv['id'],)).fetchone()
+    if not (changed or pending or not conv['analysis_state']):
+        return
+    state = local
+    items, ids = inference.context(messages)
+    # Generic questions may still refer to a prior promise or a repeated request.
+    semantic = local['status']=='unknown' or (
+        local['category']=='general' and len(messages)>1 and
+        re.search(r'promet|pendente|de novo|novamente|prazo|evento|ainda não',content,re.I))
+    semantic = semantic and latest['external_message_id'] in ids.values() and not terminal(content)
+    if pending and not semantic:
+        # A later greeting or acknowledgement cannot cancel unprocessed promises.
+        items, ids = json.loads(pending['context']), json.loads(pending['aliases'])
+    if semantic or pending:
+        result, status = await inference.infer(db, items, conversation_id=conv['id'], aliases=ids)
+        if not db.in_transaction:
+            db.execute('BEGIN IMMEDIATE')
         current = db.execute('SELECT updated_at FROM conversations WHERE id=?', (conv['id'],)).fetchone()
         if not current or current['updated_at'] != conv['updated_at']:
             return
-        if all((config.LLM_BASE_URL, config.LLM_API_KEY, config.LLM_MODEL)):
-            operational_state(db, 'analysis', conv['instance_id'], result is None, now().isoformat())
         if result:
+            result.evidence_message_ids = [ids[key] for key in result.evidence_message_ids]
             mapping={'quote_pending':'R003','commitment_pending':'R004','event_pending':'R005','repeated_request':'R007','payment_pending':'R002'}
             code=mapping.get(result.category)
-            if code and cfg.get('rule_'+code)=='1' and result.pending and result.confidence>=0.7:
+            relevant = semantic or code in ('R003','R004','R005')
+            if relevant and code and cfg.get('rule_'+code)=='1' and result.pending and result.confidence>=0.7:
                 evidence=' | '.join((m['content'] or '[mídia]') for m in messages if m['external_message_id'] in result.evidence_message_ids)
-                alert(db,conv['instance_id'],conv['id'],code,{'R003':'medium','R004':'high','R005':'critical','R007':'high','R002':'high'}[code],result.category,result.summary,result.expected_action,evidence,','.join(sorted(result.evidence_message_ids)), diagnosis=result.summary, deadline=result.delivery_deadline or result.event_date)
-            if not result.pending and result.status in ('closed','awaiting_customer'):
-                for code in ('R003','R004','R005','R007'): resolve_rule(db,conv['id'],code)
-            state=result.model_dump_json()
-        else: state=json.dumps(local, ensure_ascii=False)
-        db.execute('UPDATE conversations SET last_analysis_at=?,analysis_state=? WHERE id=?',(now().isoformat(),state,conv['id']))
+                deadline = result.delivery_deadline or result.event_date
+                severity = 'critical' if deadline and deadline < today else {'R003':'medium','R004':'high','R005':'critical','R007':'high','R002':'high'}[code]
+                alert(db,conv['instance_id'],conv['id'],code,severity,result.category,result.summary,result.expected_action,
+                      evidence,','.join(sorted(result.evidence_message_ids)), diagnosis=result.summary, deadline=deadline.isoformat() if deadline else None)
+            if semantic and not result.pending and result.status in ('closed','awaiting_customer'):
+                resolve_rule(db,conv['id'],'R007')
+            if semantic:
+                state = result.model_dump(mode='json')
+            state['context_hash'] = inference.context_hash(items)
+        if status=='ok':
+            operational_state(db,'analysis',conv['instance_id'],False,now().isoformat())
+        elif status in ('invalid','denied','timeout','unavailable'):
+            operational_state(db,'analysis',conv['instance_id'],True,now().isoformat())
+    else:
+        status = 'local'
+    if status in ('ok','local','invalid'):
+        db.execute('DELETE FROM ai_pending WHERE conversation_id=?',(conv['id'],))
+    db.execute('UPDATE conversations SET last_analysis_at=?,analysis_state=? WHERE id=?',
+               (now().isoformat(),json.dumps(state,ensure_ascii=False),conv['id']))
+
+
+def promised_date(message):
+    text = (message['content'] or '').lower()
+    day = datetime.fromisoformat(message['timestamp']).astimezone(ZoneInfo(config.TIMEZONE)).date()
+    match = re.search(r'\b(\d{2}/\d{2}/\d{4})\b', text)
+    if match:
+        try:
+            return datetime.strptime(match[1],'%d/%m/%Y').date().isoformat()
+        except ValueError:
+            return None
+    if 'depois de amanhã' in text:
+        return str(day + timedelta(days=2))
+    if re.search(r'\bamanh[ãa]\b', text):
+        return str(day + timedelta(days=1))
+    return str(day) if re.search(r'\bhoje\b', text) else None
+
 
 async def check_conversation(conversation_id):
     try:
         with connect() as db:
+            db.execute('BEGIN IMMEDIATE')
             conv = db.execute(
                 'SELECT c.* FROM conversations c JOIN instances i ON i.id=c.instance_id '
                 'WHERE c.id=? AND i.monitoring_enabled=1', (conversation_id,)

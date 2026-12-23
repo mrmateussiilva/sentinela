@@ -45,9 +45,7 @@ def test_r001_followup_preserves_wait(tmp_path, monkeypatch):
     db = fixture(tmp_path, monkeypatch)
     clock = datetime.fromisoformat('2026-01-05T13:00:00+00:00')
     monkeypatch.setattr(monitor, 'now', lambda: clock)
-    async def offline(messages):
-        return None
-    monkeypatch.setattr(monitor, 'classify', offline)
+    monkeypatch.setattr(config, 'LLM_API_KEY', '')
     cfg = database.settings(db)
     cfg['message_limit'] = '1'
     def send(ident, minute, outgoing=False):
