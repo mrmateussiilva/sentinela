@@ -14,6 +14,7 @@ CATEGORIES = {
 SOURCES = {'analysis': 'IA sem análise válida', 'gateway': 'API do Evolution indisponível',
            'conversation': 'Falha ao verificar conversa', 'monitor': 'Erro no ciclo de monitoramento'}
 COMMERCIAL = "a.conversation_id IS NOT NULL AND a.rule_code != 'R006'"
+ACTIVE = "a.status IN ('open','following')"
 SELECT = """SELECT a.*, i.seller_name,c.contact_name,c.contact_phone,
     x.diagnosis,x.deadline,x.waiting_since,c.analysis_state
     FROM alerts a JOIN instances i ON i.id=a.instance_id
@@ -44,6 +45,7 @@ def presentation(row):
 
 def sidebar_state(request):
     with connect() as db:
+        opened = db.execute(f"SELECT count(*) FROM alerts a WHERE {COMMERCIAL} AND {ACTIVE}").fetchone()[0]
         cfg = settings(db)
         failures = db.execute('SELECT count(*) FROM operational_events WHERE recovered_at IS NULL').fetchone()[0]
         offline = db.execute("SELECT count(*) FROM instances WHERE monitoring_enabled=1 AND connection_status!='connected'").fetchone()[0]
@@ -54,17 +56,17 @@ def sidebar_state(request):
             state = 'Aguardando execução'
         elif datetime.now(timezone.utc) - datetime.fromisoformat(last) > timedelta(minutes=2*int(cfg['monitor_interval_minutes'])):
             state = 'Execução atrasada'
-    return {'monitor_state': state, 'last_run': last, 'health_count': failures + offline}
+    return {'opened': opened, 'monitor_state': state, 'last_run': last, 'health_count': failures + offline}
 
 
 def dashboard_data(request):
     today = datetime.now(ZoneInfo(config.TIMEZONE)).replace(hour=0,minute=0,second=0,microsecond=0)
     utc = lambda day: day.astimezone(timezone.utc).isoformat()
     start, end = utc(today), utc(today + timedelta(days=1))
-    active = "a.status IN ('open','following')"
+    active = ACTIVE
     resolved = "(a.status='resolved' AND a.resolved_at>=? AND a.resolved_at<?)"
-    clauses = [COMMERCIAL, f'({active} OR {resolved})']
-    args = [start, end]
+    clauses = [COMMERCIAL, active]
+    args = []
     filters = request.query_params
     for field, column in [('seller','a.instance_id'),('category','a.category'),('severity','a.severity'),('status','a.status')]:
         if value := filters.get(field):
@@ -81,15 +83,35 @@ def dashboard_data(request):
             count(*) FILTER (WHERE {active} AND severity='critical') critical,
             count(*) FILTER (WHERE {resolved}) resolved,
             (SELECT count(*) FROM instances WHERE connection_status='connected') connected,
-            (SELECT count(*) FROM conversations) conversations FROM alerts a WHERE {COMMERCIAL}""",(start,end)).fetchone())
+            (SELECT count(*) FROM conversations c JOIN instances i ON i.id=c.instance_id WHERE i.monitoring_enabled=1) conversations FROM alerts a WHERE {COMMERCIAL}""",(start,end)).fetchone())
         instances = db.execute('SELECT id,seller_name FROM instances ORDER BY seller_name').fetchall()
         rows = db.execute(SELECT+' WHERE '+' AND '.join(clauses)+"""
             ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 ELSE 2 END,
             coalesce(x.waiting_since,a.created_at),a.id""",args)
-        columns = {key: [] for key in ('critical','attention','following','resolved')}
-        for row in rows:
-            key = row['status']
-            if key == 'open':
-                key = 'critical' if row['severity'] == 'critical' else 'attention'
-            columns[key].append(presentation(row))
-    return {'counts':counts,'instances':instances,'columns':columns}
+        queue = [presentation(row) for row in rows]
+        oldest = db.execute(SELECT+f" WHERE {COMMERCIAL} AND {active} ORDER BY coalesce(x.waiting_since,a.created_at),a.id LIMIT 1").fetchone()
+    columns = {key: [] for key in ('critical','attention','following')}
+    for alert in queue:
+        key = 'following' if alert['status']=='following' else 'critical' if alert['severity']=='critical' else 'attention'
+        columns[key].append(alert)
+    return dict(counts=counts, instances=instances, columns=columns, queue=queue,
+                oldest=presentation(oldest) if oldest else None)
+
+
+def seller_rows(db):
+    return db.execute(f"""
+        WITH work AS (
+            SELECT a.instance_id,a.id,a.severity,a.category,coalesce(x.waiting_since,a.created_at) since,
+                   row_number() OVER (PARTITION BY a.instance_id ORDER BY coalesce(x.waiting_since,a.created_at),a.id) position
+            FROM alerts a LEFT JOIN alert_context x ON x.alert_id=a.id
+            WHERE {COMMERCIAL} AND {ACTIVE}
+        ), totals AS (
+            SELECT instance_id,count(*) opened,count(*) FILTER (WHERE severity='critical') critical,
+                   min(since) oldest,max(id) FILTER (WHERE position=1) oldest_id,
+                   max(category) FILTER (WHERE position=1) oldest_category FROM work GROUP BY instance_id
+        )
+        SELECT i.id,i.seller_name,i.connection_status,i.last_activity_at,
+               (SELECT count(*) FROM conversations c WHERE c.instance_id=i.id AND i.monitoring_enabled=1) conversations,
+               coalesce(t.opened,0) opened,coalesce(t.critical,0) critical,t.oldest,t.oldest_id,t.oldest_category
+        FROM instances i LEFT JOIN totals t ON t.instance_id=i.id ORDER BY i.seller_name,i.id
+    """).fetchall()

@@ -1,6 +1,6 @@
 {% from 'partials/icons.html' import icon %}
 {% from 'partials/labels.html' import badge %}
-{% if refresh %}{% include 'partials/metrics.html' %}{% include 'partials/monitor_status.html' %}{% endif %}
+{% if refresh %}<span id="pending-count" class="nav-count" hx-swap-oob="true">{{ counts.opened }}</span>{% include 'partials/summary.html' %}{% if request.headers.get('X-Queue-Only')!='true' %}{% include 'partials/metrics.html' %}{% endif %}{% include 'partials/monitor_status.html' %}{% endif %}
 {% if not instances %}
 <section class="first-connection">
   {{ icon('cable') }}
@@ -8,16 +8,26 @@
   <p>Cadastre um vendedor e vincule o WhatsApp corporativo pelo QR Code para começar a acompanhar as pendências.</p></div>
   <a class="action-link" href="/connections">Configurar conexão {{ icon('arrow-right') }}</a>
 </section>
+{% elif not queue %}<div class="empty"><h2>Nenhuma pendência nesta fila</h2>
+{% if request.url.query %}<a href="/pending">Ver todas as pendências</a>{% endif %}</div>
 {% else %}
+<div class="work-list">
+<div class="work-row work-head" aria-hidden="true"><span>Cliente / vendedor</span><span>Ocorrência / motivo</span><span>Ação recomendada</span><span>Prioridade / espera</span></div>
+{% for a in queue %}<a class="work-row work-item" href="/alerts/{{ a.id }}" hx-get="/alerts/{{ a.id }}" hx-target="#drawer-content">
+<span><strong>{{ a.contact_name or a.contact_phone or 'Cliente sem identificação' }}</strong><small>{{ a.seller_name }}</small></span>
+<span><strong>{{ categories.get(a.category,a.category) }}</strong><small>{{ a.description }}</small></span>
+<span class="next-action">{{ a.recommended_action }}</span>
+<span>{{ badge(a.severity) }}<small>{{ icon('clock') }} {{ a.wait }}{% if a.status=='following' %} · Em acompanhamento{% endif %}</small></span>
+</a>{% endfor %}</div>
 <div class="lanes">
-{% for key,title in [('critical','Críticas'),('attention','Atenção'),('following','Em acompanhamento'),('resolved','Resolvidas')] %}
+{% for key,title in [('critical','Críticas'),('attention','Atenção'),('following','Em acompanhamento')] %}
 <section class="lane lane-{{ key }}" aria-label="{{ title }}">
 <h3><i aria-hidden="true"></i>{{ title }} <span>{{ columns[key]|length }}</span></h3>
 {% for a in columns[key] %}
 <article class="ticket">
 <div class="ticket-heading"><small>{{ categories.get(a.category,a.category) }}</small>{{ badge(a.severity) }}</div>
 <a class="ticket-link" href="/alerts/{{ a.id }}" hx-get="/alerts/{{ a.id }}" hx-target="#drawer-content">{{ a.contact_name or a.contact_phone or 'Cliente sem identificação' }}</a>
-<p>{{ a.description }}</p>
+<p>{{ a.description }}</p><p class="next-action">{{ a.recommended_action }}</p>
 {% if a.deadline %}<div class="deadline">{{ icon('calendar') }} Prazo · {{ a.deadline|brdate }}</div>{% endif %}
 <div class="ticket-meta"><span>{{ icon('user') }}{{ a.seller_name }}</span><span title="Tempo de espera">{{ icon('clock') }}{{ a.wait }}</span></div>
 {% if key != 'resolved' %}{% set action = 'resolved' if key=='following' else 'following' %}

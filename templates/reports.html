@@ -1,0 +1,6 @@
+{% extends 'base.html' %}
+{% block title %}Relatórios · Sentinela{% endblock %}
+{% block content %}<header class="page-heading"><div><h1>Relatórios</h1><p>Ocorrências comerciais por categoria · Todo o período</p></div></header>
+{% if rows %}<div class="table ops-table"><table><thead><tr><th>Categoria</th><th>Abertas e em acompanhamento</th><th>Resolvidas</th><th>Falsos positivos</th><th>Total</th></tr></thead><tbody>
+{% for r in rows %}<tr><td>{{ categories.get(r.category,r.category) }}</td><td>{{ r.opened }}</td><td>{{ r.resolved }}</td><td>{{ r.discarded }}</td><td>{{ r.total }}</td></tr>{% endfor %}</tbody></table></div>
+{% else %}<div class="empty"><h2>Nenhuma ocorrência comercial registrada</h2></div>{% endif %}{% endblock %}

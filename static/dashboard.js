@@ -8,7 +8,8 @@ document.body.addEventListener('htmx:afterSwap', event => {
   }
 });
 drawer.addEventListener('close', () => {
-  document.querySelector(`.ticket-link[href="${CSS.escape(openerPath || '')}"]`)?.focus();
+  const links = document.querySelectorAll(`a[hx-target="#drawer-content"][href="${CSS.escape(openerPath || '')}"]`);
+  [...links].find(link => link.getClientRects().length)?.focus();
 });
 drawer.addEventListener('click', event => {
   if (event.target === drawer && event.clientX < drawer.getBoundingClientRect().left) drawer.close();
@@ -104,4 +105,17 @@ if (boardFilters) {
   }
   layoutFilters();
   mobileWidth.addEventListener('change', layoutFilters);
+}
+
+const viewButtons = document.querySelectorAll('[data-mode]');
+function selectBoardView(mode) {
+  document.body.classList.toggle('kanban', mode === 'kanban');
+  for (const button of viewButtons) button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+}
+if (viewButtons.length) {
+  try { selectBoardView(localStorage.getItem('sentinela.queueView') || 'list'); } catch { selectBoardView('list'); }
+  for (const button of viewButtons) button.addEventListener('click', () => {
+    selectBoardView(button.dataset.mode);
+    try { localStorage.setItem('sentinela.queueView', button.dataset.mode); } catch { /* Storage disabled. */ }
+  });
 }

@@ -1,14 +1,18 @@
 :root {
   color-scheme: dark;
   --canvas: #111113;
-  --panel: #1C1C20;
+  --panel: #1C1C1F;
   --field: #161719;
-  --line: #303036;
-  --ink: #EDEDEF;
+  --line: #2C2C30;
+  --ink: #F4F4F5;
   --muted: #A1A1AA;
   --signal: #e6e6eb;
-  --active: #303136;
-  font: 14px/1.5 "Segoe UI", system-ui, sans-serif;
+  --active: #29292D;
+  --green: #22C55E;
+  --yellow: #EAB308;
+  --red: #EF4444;
+  --blue: #3B82F6;
+  font: 14px/1.5 Inter, system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
   color: var(--ink);
   background: var(--canvas);
@@ -79,7 +83,7 @@ section img { max-width: 100%; height: auto }
 .icon { width: 18px; height: 18px; flex: none; vertical-align: middle }
  .shell { --rail: 224px; display: grid; grid-template-columns: var(--rail) minmax(0,1fr); min-height: 100dvh }
 .shell.compact { --rail: 64px }
-.sidebar { position: sticky; top: 0; display: flex; flex-direction: column; min-width: 0; height: 100dvh; overflow-y: auto; overflow-x: hidden; padding: 16px 12px; background: #19191C; border-right: 1px solid var(--line) }
+.sidebar { position: sticky; top: 0; display: flex; flex-direction: column; min-width: 0; height: 100dvh; overflow-y: auto; overflow-x: hidden; padding: 16px 12px; background: #18181B; border-right: 1px solid var(--line) }
 .sidebar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 24px }
 .sidebar .brand { gap: 8px; padding-inline: 8px; font-size: 14px }
 .sidebar button,.mobile-trigger,.row-actions > button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 8px; background: transparent }
@@ -111,8 +115,8 @@ h1 { font-size: 24px; line-height: 1.25; margin: 0 0 16px }
 .toolbar label { font-size: 12px }
 .toolbar select,.toolbar input,.toolbar button { min-height: 38px; max-width: 210px; font-size: 14px; padding: 7px 10px }
 .toolbar a { padding: 8px }
-.lanes { display: grid; grid-template-columns: repeat(4,minmax(272px,1fr)); gap: 12px; align-items: stretch }
-.lane { min-width: 0; min-height: 112px; margin: 0; padding: 10px; border-radius: 8px; background: #19191C; --state: #FBBF24 }
+.lanes { display: grid; grid-template-columns: repeat(3,minmax(236px,1fr)); gap: 12px; align-items: stretch }
+.lane { min-width: 0; min-height: 112px; margin: 0; padding: 10px; border-radius: 8px; background: #18181B; --state: #FBBF24 }
 .lane-critical { --state: #F87171 }
 .lane-following { --state: #60A5FA }
 .lane-resolved { --state: #4ADE80 }
@@ -133,7 +137,7 @@ h1 { font-size: 24px; line-height: 1.25; margin: 0 0 16px }
 .ticket .icon { width: 14px; height: 14px }
 .ticket button { position: relative; margin-top: 10px; min-height: 34px; padding: 5px 8px; font-size: 12px }
 .deadline { margin-bottom: 8px }
-.badge { background: #303036 }
+.badge { background: #2C2C30 }
 .badge.connected,.badge.resolved { color: #a8dfbc; background: #273b2e }
 .badge.following { color: #aed0ff; background: #29384c }
 dialog { position: fixed; inset: 0 0 0 auto; width: min(480px,100%); max-width: 100%; height: 100dvh; max-height: none; margin: 0; border: 0; border-left: 1px solid var(--line); padding: 20px 24px; color: var(--ink); background: var(--panel); overflow-y: auto }
@@ -224,3 +228,96 @@ dialog > form[method="dialog"] { float: right }
   .conversation-list td[data-label] { color: var(--muted); font-size: 12px }
   .conversation-list td[data-label]::before { content: attr(data-label) " · " }
 }
+
+/* Operations center */
+.shell main { padding: clamp(16px, 2.8vw, 44px) }
+.page-heading { padding-bottom: 16px; border-bottom: 1px solid var(--line); margin-bottom: 20px }
+.page-heading h1 { font-size: clamp(24px, 2.5vw, 34px); font-weight: 600 }
+.nav-group { display: grid; gap: 2px }
+.nav-group + .nav-group { margin-top: 18px }
+.nav-group h2 { margin: 0 10px 6px; color: var(--muted); font-size: 10px; font-weight: 650; text-transform: uppercase; letter-spacing: .13em }
+.sidebar nav a { min-height: 35px; height: 35px; font-size: 13px }
+.sidebar nav a[aria-current] { box-shadow: inset 2px 0 var(--blue) }
+.nav-count { margin-left: auto; color: var(--ink); border: 1px solid var(--line); padding-inline: 6px; border-radius: 4px; font: 11px/1.6 ui-monospace,monospace }
+.compact .nav-group h2 { display: none }
+.compact .nav-group + .nav-group { padding-top: 8px; margin-top: 8px; border-top: 1px solid var(--line) }
+.brand > .icon { height: 24px; width: 24px; color: var(--blue) }
+#metrics { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 0 }
+.metric { background: transparent; border: 0; border-radius: 0; padding: 16px; gap: 12px; position: relative }
+.metric + .metric { border-left: 1px solid var(--line) }
+.metric b { font-size: clamp(25px, 2.6vw, 38px); font-weight: 530; letter-spacing: -.055em }
+.metric .icon { width: 15px; height: 15px; color: var(--muted) }
+.metric b.urgent,.badge.critical,.badge.error,.badge.disconnected { color: var(--red) }
+.badge.high,.health-warning { color: var(--yellow) }
+.badge.connected,.badge.resolved { color: var(--green) }
+.badge.following { color: #95bcff }
+.badge { font-size: 11px; padding: 2px 7px }
+.ops-summary { display: flex; align-items: center; gap: 14px; margin: 16px 0 24px; border-left: 2px solid var(--blue); padding: 9px 14px; background: var(--field) }
+.ops-summary > .icon { color: var(--blue) }
+.ops-summary strong { font-size: 14px }
+.ops-summary p { color: var(--muted); font-size: 13px; margin: 2px 0 0 }
+.ops-summary a { text-decoration: underline; text-underline-offset: 3px }
+.board-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 14px 0 }
+.board-heading h2 { margin: 0; font-size: 19px }
+.view-switch { display: flex; padding: 3px; border-radius: 6px; border: 1px solid var(--line); background: var(--field) }
+.view-switch button { min-height: 30px; padding: 4px 9px; background: transparent; border: 0; color: var(--muted); font-size: 12px }
+.view-switch button[aria-pressed=true] { background: var(--active); color: var(--ink) }
+.view-switch .icon,.work-item .icon,.ops-table .icon,.thread-header .icon { width: 13px; height: 13px }
+.work-list,.ops-table,.inbox-layout { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; overflow: hidden }
+.ops-table { overflow-x: auto }
+.ops-table caption { text-align: left; padding: 12px; color: var(--muted) }
+.work-row { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.5fr) minmax(0,1.3fr) minmax(105px,.65fr); gap: 16px; padding: 12px 16px; align-items: start; overflow-wrap: anywhere }
+.work-head { background: var(--field); font-weight: 600; color: var(--muted); font-size: 11px; letter-spacing: .025em }
+.work-item { border-top: 1px solid var(--line); color: var(--ink); font-size: 13px }
+.work-item:hover,.work-item:focus-visible { background: var(--active); text-decoration: none }
+.work-item:focus-visible { outline-offset: -2px }
+.work-item strong { font-weight: 600 }
+.work-item small,.thread-links small { display: block; margin-top: 3px; font-weight: 400; color: var(--muted) }
+.next-action { color: #d4d4d8; font-size: 13px }
+body:not(.kanban) #board .lanes,.kanban .work-list { display: none }
+.ops-table a { text-decoration: underline; text-underline-offset: 3px }
+.lane-critical { --state: var(--red) }
+.lane-attention { --state: var(--yellow) }
+.lane-following { --state: var(--blue) }
+.inbox-layout { display: grid; grid-template-columns: minmax(205px,.75fr) minmax(0,2fr) }
+.thread-index { min-width: 0; border-right: 1px solid var(--line) }
+.thread-search,.thread-header,.thread-messages,.thread-analysis { padding: 16px }
+.thread-search label,.thread-header small { font-size: 12px; color: var(--muted) }
+.thread-search div { display: flex; gap: 4px; margin-top: 4px }
+.thread-search input { width: 0; flex: 1 }
+.thread-links { display: block; max-height: 70vh; overflow-y: auto }
+.thread-links a { display: block; padding: 12px 16px; border-radius: 0; border-top: 1px solid var(--line); overflow-wrap: anywhere }
+.thread-links a[aria-current] { box-shadow: inset 3px 0 var(--blue) }
+.thread-links strong { color: var(--ink) }
+.thread-links span { display: inline-block; font-size: 12px; margin-top: 4px }
+.thread-header h2 { font-size: 20px; margin: 3px 0 }
+.thread-header p,.thread-analysis p { margin: 4px 0 }
+.thread-header p { color: var(--muted) }
+.thread-pane section { border-width: 1px 0 0; border-radius: 0; margin: 0 }
+.thread-pane h3 { margin: 0 0 12px; font-size: 14px }
+.thread-analysis { background: var(--field) }
+.thread-analysis h3 .icon { width: 14px; color: var(--blue) }
+.conversation-message { border: 1px solid var(--line); padding: 9px 12px; border-radius: 7px }
+.thread-index .history-pages { margin: 0; padding: 5px }
+@media (max-width: 800px) {
+  .metric { padding: 10px }
+  .metric .icon { display: none }
+  .work-row { gap: 10px; padding-inline: 10px }
+}
+@media (max-width: 639px) {
+  #metrics { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .metric:last-child { grid-column: 1/-1 }
+  .metric { border-bottom: 1px solid var(--line) }
+  .work-head { display: none }
+  .work-item { grid-template-columns: minmax(0,1fr) 95px; gap: 7px; padding: 12px }
+  .work-item > :first-child { grid-area: 1/1 }
+  .work-item > :last-child { grid-area: 1/2 }
+  .work-item > :nth-child(2),.work-item > .next-action { grid-column: 1/-1 }
+  .work-item > .next-action::before { content: 'Ação · '; color: var(--muted) }
+  .inbox-layout { display: block }
+  .thread-index { border-right: 0; border-bottom: 1px solid var(--line) }
+  .thread-links { max-height: 32vh }
+}
+
+.sidebar-head .brand,.sidebar-head .brand span { min-width: 0 }
+.app-version { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; font-weight: 450; letter-spacing: normal }

@@ -135,3 +135,30 @@ def test_conversation_overview_tracks_payment_and_reply(tmp_path, monkeypatch):
     analyze()
     assert 'Aguardando cliente' in main.conversations(request).body.decode()
     assert db.execute("SELECT status FROM alerts WHERE rule_code='R002'").fetchone()[0] == 'resolved'
+
+
+def test_operations_queue_separates_wait_priority_and_closed(tmp_path, monkeypatch):
+    from starlette.requests import Request
+    import board
+    import main
+
+    db = fixture(tmp_path, monkeypatch)
+    ingest(db, payload())
+    for key, severity, since in [
+        ('recente','high','2026-01-04'), ('antiga','medium','2026-01-01'),
+        ('prioritaria','critical','2026-01-03'), ('acompanhada','high','2026-01-02'),
+        ('concluida','critical','2025-12-30'),
+    ]:
+        monitor.alert(db,1,1,'R004',severity,'commitment_pending',key,'Verificar entrega',
+                      'mensagem',key,waiting_since=since+'T09:00:00+00:00')
+    db.execute("UPDATE alerts SET status='following' WHERE evidence_key='acompanhada'")
+    db.execute("UPDATE alerts SET status='resolved' WHERE evidence_key='concluida'")
+    db.commit()
+    request = Request({'type':'http','path':'/','query_string':b'','scheme':'http',
+                       'headers':[],'app':main.app})
+    data = board.dashboard_data(request)
+    assert [r['description'] for r in data['queue']] == ['prioritaria','acompanhada','recente','antiga']
+    assert data['oldest']['description']=='antiga'
+    seller = board.seller_rows(db)[0]
+    assert seller['opened']==data['counts']['opened']==4
+    assert seller['critical']==1 and seller['oldest_id']==data['oldest']['id']

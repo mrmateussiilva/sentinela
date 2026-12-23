@@ -22,6 +22,13 @@ jobs:
       ref: ${{ steps.ref.outputs.value }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Identificar versão do código
+        id: version
+        run: |
+          version=$(git describe --tags --always --match 'v[0-9]*' --abbrev=8 HEAD)
+          echo "value=$version" >> "$GITHUB_OUTPUT"
       - id: name
         run: echo "value=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
       - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -36,6 +43,7 @@ jobs:
         with:
           context: .
           platforms: linux/amd64
+          build-args: APP_VERSION=${{ steps.version.outputs.value }}
           push: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
           tags: ${{ steps.name.outputs.value }}:${{ github.sha }}
       - id: ref

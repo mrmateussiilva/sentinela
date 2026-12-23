@@ -1,0 +1,7 @@
+{% extends 'base.html' %}{% from 'partials/labels.html' import badge %}
+{% block title %}Vendedores · Sentinela{% endblock %}
+{% block content %}<header class="page-heading"><h1>Vendedores</h1></header>
+{% if rows %}<div class="table ops-table"><table><caption>Atendimento por instância</caption><thead><tr><th>Vendedor</th><th>Conexão</th><th>Conversas monitoradas</th><th>Pendências abertas</th><th>Críticas</th><th>Pendência mais antiga</th><th>Última atividade</th></tr></thead><tbody>
+{% for s in rows %}<tr><td><a href="/pending?seller={{ s.id }}">{{ s.seller_name }} {{ icon('arrow-right') }}</a></td><td>{{ badge(s.connection_status) }}</td><td>{{ s.conversations }}</td><td>{{ s.opened }}</td><td>{{ s.critical }}</td><td>{% if s.oldest_id %}<a href="/alerts/{{ s.oldest_id }}" hx-get="/alerts/{{ s.oldest_id }}" hx-target="#drawer-content">{{ categories.get(s.oldest_category,s.oldest_category) }}</a><small class="conversation-preview">{{ s.oldest|localtime }}</small>{% else %}—{% endif %}</td><td>{{ s.last_activity_at|localtime }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% else %}<div class="empty"><h2>Nenhum vendedor conectado ao sistema</h2><a href="/connections">Cadastrar uma conexão</a></div>{% endif %}{% endblock %}

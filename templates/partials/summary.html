@@ -1,0 +1,4 @@
+<div class="ops-summary" id="ops-summary" {% if refresh %}hx-swap-oob="true"{% endif %}>
+{{ icon('activity') }}<div><strong>{{ counts.opened }} {{ 'pendência aberta' if counts.opened == 1 else 'pendências abertas' }}</strong>
+{% if oldest %}<p>Maior espera · <a href="/alerts/{{ oldest.id }}" hx-get="/alerts/{{ oldest.id }}" hx-target="#drawer-content">{{ oldest.contact_name or oldest.contact_phone or 'Cliente sem identificação' }}</a>
+ · {{ categories.get(oldest.category, oldest.category) }} · {{ oldest.wait }}</p>{% endif %}</div></div>

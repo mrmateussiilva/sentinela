@@ -1,0 +1,11 @@
+<section aria-label="Inferência"><h2>Inteligência artificial</h2>
+<p>{{ ai.provider }} · {{ ai.model or 'Modelo não configurado' }}</p>
+<dl class="details">
+<dt>Estado operacional</dt><dd>{{ ai.state }}</dd>
+<dt>Requisições hoje</dt><dd>{{ ai.requests }}</dd>
+<dt>Tokens informados (entrada / saída)</dt><dd>{{ ai.inputs }} / {{ ai.outputs }}</dd>
+<dt>Neurons estimados e reservados</dt><dd>{% if ai.metered %}{{ '%.2f'|format(ai.neurons) }} / {{ ai.budget }} ({{ '%.1f'|format(ai.percent) }}%){% else %}Sem tarifa de Neurons para este modelo{% endif %}</dd>
+<dt>Análises pendentes</dt><dd>{{ ai.pending }}</dd>
+<dt>Renovação diária</dt><dd>{{ ai.renewal }}</dd></dl>
+<form method="post" action="/settings/ai/test"><button>Testar conexão com mensagem sintética</button></form>
+{% if probe %}<p role="status">Teste de JSON Mode · {{ probe }}</p>{% endif %}</section>

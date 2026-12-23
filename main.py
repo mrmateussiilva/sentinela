@@ -60,6 +60,7 @@ app=FastAPI(lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
 app.mount('/static',StaticFiles(directory='static'),name='static')
 app.include_router(router)
 templates=Jinja2Templates(directory='templates')
+templates.env.globals['app_version'] = os.getenv('APP_VERSION') or 'desenvolvimento'
 
 from zoneinfo import ZoneInfo
 
@@ -107,6 +108,7 @@ def logout(request:Request): request.session.clear(); return redirect('/login')
 app.state.scheduler = scheduler
 templates.env.globals.update(categories=board.CATEGORIES, sources=board.SOURCES, sidebar_state=board.sidebar_state)
 
+@app.get('/pending',response_class=HTMLResponse)
 @app.get('/',response_class=HTMLResponse)
 def dashboard(request:Request):
     return templates.TemplateResponse(request,'dashboard.html',board.dashboard_data(request))
@@ -135,37 +137,56 @@ def conversation_view(row):
     return item
 
 
-@app.get('/conversations', response_class=HTMLResponse)
-def conversations(request: Request, q: str = '', page: int = 1):
-    page = max(1, min(page, 100000000))
-    term = q.strip()
+@app.get('/sellers',response_class=HTMLResponse)
+def sellers(request: Request):
     with connect() as db:
-        rows = db.execute("""SELECT c.*, i.seller_name, i.monitoring_enabled FROM conversations c
-            JOIN instances i ON i.id=c.instance_id
-            WHERE instr(lower(coalesce(c.contact_name,'')),lower(?)) > 0
+        rows = board.seller_rows(db)
+    return templates.TemplateResponse(request,'sellers.html',{'rows': rows})
+
+
+@app.get('/reports',response_class=HTMLResponse)
+def reports(request: Request):
+    with connect() as db:
+        rows = db.execute(f"""SELECT a.category,count(*) total,
+            count(*) FILTER (WHERE {board.ACTIVE}) opened,
+            count(*) FILTER (WHERE a.status='resolved') resolved,
+            count(*) FILTER (WHERE a.status='false_positive') discarded
+            FROM alerts a WHERE {board.COMMERCIAL} GROUP BY a.category ORDER BY total DESC,a.category""").fetchall()
+    return templates.TemplateResponse(request,'reports.html',{'rows':rows})
+
+
+def render_conversations(request, ident, q, list_page, message_page):
+    list_page = max(1, min(list_page, 100000000))
+    message_page = max(1, min(message_page, 100000000))
+    term = q.strip()
+    query = "SELECT c.*,i.seller_name,i.monitoring_enabled FROM conversations c JOIN instances i ON i.id=c.instance_id"
+    with connect() as db:
+        rows = db.execute(query+""" WHERE instr(lower(coalesce(c.contact_name,'')),lower(?)) > 0
                 OR instr(coalesce(c.contact_phone,''),?) > 0 OR instr(lower(i.seller_name),lower(?)) > 0
             ORDER BY c.last_message_at DESC,c.id DESC LIMIT 51 OFFSET ?""",
-            (term, term, term, (page-1)*50)).fetchall()
-    return templates.TemplateResponse(request, 'conversations.html', {
-        'rows': [conversation_view(row) for row in rows[:50]], 'statuses': CONVERSATION_STATUS,
-        'page': page, 'more': len(rows)>50, 'q': term,
+            (term,term,term,(list_page-1)*50)).fetchall()
+        selected = (db.execute(query+' WHERE c.id=?',(ident,)).fetchone() if ident is not None
+                    else rows[0] if rows else None)
+        if ident is not None and not selected:
+            raise HTTPException(404)
+        messages = db.execute("""SELECT * FROM messages WHERE conversation_id=?
+            ORDER BY timestamp DESC,id DESC LIMIT 51 OFFSET ?""",
+            (selected['id'],(message_page-1)*50)).fetchall() if selected else []
+    return templates.TemplateResponse(request,'conversations.html', {
+        'rows':[conversation_view(row) for row in rows[:50]], 'statuses':CONVERSATION_STATUS,
+        'c':conversation_view(selected) if selected else None, 'messages':messages[:50][::-1],
+        'list_page':list_page,'more_rows':len(rows)>50,'page':message_page,'more':len(messages)>50,'q':term,
     })
+
+
+@app.get('/conversations', response_class=HTMLResponse)
+def conversations(request: Request, q: str = '', page: int = 1):
+    return render_conversations(request,None,q,page,1)
 
 
 @app.get('/conversations/{ident}', response_class=HTMLResponse)
-def conversation_detail(request: Request, ident: int, page: int = 1):
-    page = max(1, min(page, 100000000))
-    with connect() as db:
-        row = db.execute("""SELECT c.*,i.seller_name,i.monitoring_enabled FROM conversations c
-            JOIN instances i ON i.id=c.instance_id WHERE c.id=?""", (ident,)).fetchone()
-        if not row:
-            raise HTTPException(404)
-        rows = db.execute("""SELECT * FROM messages WHERE conversation_id=?
-            ORDER BY timestamp DESC,id DESC LIMIT 51 OFFSET ?""", (ident, (page-1)*50)).fetchall()
-    return templates.TemplateResponse(request, 'conversation.html', {
-        'c': conversation_view(row), 'messages': reversed(rows[:50]), 'statuses': CONVERSATION_STATUS,
-        'page': page, 'more': len(rows)>50,
-    })
+def conversation_detail(request: Request, ident: int, page: int = 1, q: str = '', list_page: int = 1):
+    return render_conversations(request,ident,q,list_page,page)
 
 
 @app.get('/history',response_class=HTMLResponse)
@@ -297,12 +318,13 @@ async def delete(ident:int):
     except evolution.EvolutionError: return redirect('/connections?error=Falha+ao+remover+no+gateway')
     with connect() as db: db.execute('DELETE FROM instances WHERE id=?',(ident,))
     return redirect('/connections')
+@app.get('/engine',response_class=HTMLResponse)
 @app.get('/settings',response_class=HTMLResponse)
 def settings_page(request:Request):
     with connect() as db:
         cfg = settings(db)
         ai = inference.dashboard(db)
-    return templates.TemplateResponse(request,'settings.html',{'cfg':cfg,'ai':ai,
+    return templates.TemplateResponse(request,'engine.html' if request.url.path=='/engine' else 'settings.html',{'cfg':cfg,'ai':ai,
         'probe':inference.LABELS.get(request.query_params.get('probe')), 'error':request.query_params.get('error')})
 
 @app.post('/settings/ai/test')

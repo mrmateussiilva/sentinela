@@ -22,6 +22,8 @@ O provedor recebe papéis, datas e fragmentos de vocabulário comercial em portu
 
 ## Deploy blue/green
 
+A barra lateral exibe a versão incorporada à imagem pelo GitHub Actions. Use tags como `v0.3.0` no commit da versão. Em commits posteriores, a identificação inclui a distância desde a tag e o hash curto. Sem tags de versão, é exibido o hash. Para incorporar uma tag criada depois da publicação, execute novamente o workflow pela opção **Run workflow** na `main` enquanto ela apontar para esse commit.
+
 Em cada push e pull request, o GitHub Actions executa os testes em Python 3.12 e, se passarem, constrói a imagem Linux amd64. Um push em main publica no GHCR e entrega o digest testado ao deploy por SSH. A VPS continua usando o Caddy do host, o arquivo /opt/sentinela/.env e o volume SQLite descoberto na montagem /app/data do container ativo. Reserve as portas locais 18081 e 18082. O primeiro deploy migra do Compose na porta 8080. Depois, os containers são sentinela-blue e sentinela-green, gerenciados pelo script. Para logs use docker logs no slot ativo.
 
 Antes do primeiro push:
