@@ -34,3 +34,7 @@ Antes do primeiro push:
 4. Acompanhe os jobs test, image e deploy. O candidato sobe sem scheduler. A troca valida o slot em /health diretamente e via HTTPS, encerra o anterior e ativa o scheduler do novo. Em falhas tratadas durante a troca, o script tenta restaurar o proxy e o container anterior. A reversão de código exige esquema SQLite compatível entre versões e não reverte dados. Não use docker compose up para atualizar a produção após a migração.
 
 Para republicar uma versão conhecida, execute na VPS: bash deploy/switch.sh 'ghcr.io/mrmateussiilva/sentinela@sha256:DIGEST_ANTERIOR'. Mantenha uma cópia atual do script para essa operação manual.
+
+## Design da interface
+
+A skill local [UI UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill/tree/96cb393334889490f551333ebbc0257852df712e/.claude/skills/ui-ux-pro-max) está em `.agents/skills/ui-ux-pro-max`. Para consultar as diretrizes de acessibilidade durante o desenvolvimento, execute `python3 .agents/skills/ui-ux-pro-max/scripts/search.py "keyboard focus" --domain ux`. Use descrições genéricas da interface nas consultas.

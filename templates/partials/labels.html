@@ -1,2 +1,3 @@
+{% from 'partials/icons.html' import icon %}
 {% set labels = {'open':'Aberta','following':'Em acompanhamento','resolved':'Resolvida','false_positive':'Falso positivo','critical':'Crítica','high':'Alta','medium':'Média','connected':'Conectado','disconnected':'Desconectado','connecting':'Conectando','waiting_qr':'Aguardando QR Code','error':'Erro'} %}
-{% macro badge(value) %}<span class="badge {{value}}">{{labels.get(value,value)}}</span>{% endmacro %}
+{% macro badge(value) %}<span class="badge {{value}}">{% if value == 'critical' %}{{ icon('circle-alert') }} {% endif %}{{labels.get(value,value)}}</span>{% endmacro %}

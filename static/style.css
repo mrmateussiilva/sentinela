@@ -251,7 +251,12 @@ dialog > form[method="dialog"] { float: right }
 .badge.high,.health-warning { color: var(--yellow) }
 .badge.connected,.badge.resolved { color: var(--green) }
 .badge.following { color: #95bcff }
-.badge { font-size: 11px; padding: 2px 7px }
+.badge { font-size: 12px; padding: 2px 7px }
+.badge.critical { color: #ffc0b9; gap: 4px }
+.badge.critical .icon { width: 14px; height: 14px }
+.alert-recommendation { margin-block: 16px; padding: 12px 16px; border-inline-start: 3px solid var(--blue); background: var(--field) }
+.alert-recommendation h3 { color: var(--muted); font-size: 13px; margin: 0 0 4px }
+.alert-recommendation p { font-size: 16px; margin: 0 }
 .ops-summary { display: flex; align-items: center; gap: 14px; margin: 16px 0 24px; border-left: 2px solid var(--blue); padding: 9px 14px; background: var(--field) }
 .ops-summary > .icon { color: var(--blue) }
 .ops-summary strong { font-size: 14px }
@@ -308,6 +313,8 @@ body:not(.kanban) #board .lanes,.kanban .work-list { display: none }
   #metrics { grid-template-columns: repeat(2,minmax(0,1fr)) }
   .metric:last-child { grid-column: 1/-1 }
   .metric { border-bottom: 1px solid var(--line) }
+  .view-switch button { min-height: 44px }
+  .board-heading { flex-wrap: wrap }
   .work-head { display: none }
   .work-item { grid-template-columns: minmax(0,1fr) 95px; gap: 7px; padding: 12px }
   .work-item > :first-child { grid-area: 1/1 }

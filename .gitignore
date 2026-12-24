@@ -3,6 +3,7 @@
 __pycache__/
 .pytest_cache/
 data/
+!.agents/skills/ui-ux-pro-max/data/
 *.pyc
 
 .sentinela-git/
